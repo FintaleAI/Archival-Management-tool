@@ -1,11 +1,16 @@
+const logger = require('../utils/logger');
+
 /**
  * Global error handler middleware.
  * Must be registered AFTER all routes: app.use(errorHandler)
  */
 const errorHandler = (err, req, res, next) => {
-  // Log the full error server-side
-  console.error(`[ERROR] ${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
-  console.error(err.stack || err.message);
+  logger.error(`${req.method} ${req.originalUrl}`, {
+    error: err.message,
+    stack: err.stack,
+    status: err.status || err.statusCode || 500,
+    ip: req.ip
+  });
 
   // Multer file size / type errors
   if (err.code === 'LIMIT_FILE_SIZE') {

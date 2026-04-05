@@ -26,6 +26,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
+const logger = require('./src/utils/logger');
 
 const { initializeDatabase } = require('./src/config/database');
 const authRoutes = require('./src/routes/auth');
@@ -99,7 +100,8 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 // ─── Request Logging ─────────────────────────────────────────────────────────
-app.use(morgan('combined'));
+// Pipe HTTP access logs through winston so they land in combined.log
+app.use(morgan('combined', { stream: logger.stream }));
 
 // ─── Static File Serving ─────────────────────────────────────────────────────
 // Serve uploaded Excel/files from the uploads directory
@@ -136,10 +138,15 @@ app.use((req, res) => {
 app.use(errorHandler);
 
 // ─── Start Server ────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`\n Fintale Archival Management API`);
-  console.log(`   Running on: http://localhost:${PORT}`);
-  console.log(`   Environment: ${process.env.NODE_ENV || 'development'}\n`);
-});
+// Only bind the port when run directly (not when required by tests)
+if (require.main === module) {
+  app.listen(PORT, () => {
+    logger.info('Fintale Archival Management API started', {
+      port: PORT,
+      env: process.env.NODE_ENV || 'development',
+      url: `http://localhost:${PORT}`
+    });
+  });
+}
 
 module.exports = app;

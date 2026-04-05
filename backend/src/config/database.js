@@ -3,9 +3,11 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 
 // ─── Database Path ────────────────────────────────────────────────────────────
-const DB_PATH = process.env.DB_PATH
-  ? path.resolve(process.env.DB_PATH)
-  : path.join(__dirname, '..', '..', 'archival.db');
+const DB_PATH = process.env.DB_PATH === ':memory:'
+  ? ':memory:'
+  : process.env.DB_PATH
+    ? path.resolve(process.env.DB_PATH)
+    : path.join(__dirname, '..', '..', 'archival.db');
 
 // ─── Open Database ────────────────────────────────────────────────────────────
 const db = new Database(DB_PATH);
