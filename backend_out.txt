@@ -1,0 +1,89 @@
+   Database initialized successfully at: C:\Archival Management tool\backend\archival.db
+
+ Fintale Archival Management API
+   Running on: http://localhost:5000
+   Environment: development
+
+::1 - - [12/Mar/2026:07:34:20 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:07:34:28 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:07:34:34 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:07:34:34 +0000] "DELETE /api/archive/log/999 HTTP/1.1" 404 58 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:07:36:23 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:23 +0000] "GET /api/archive/log?page=1&limit=20 HTTP/1.1" 200 15441 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:33 +0000] "GET /api/documents/26000 HTTP/1.1" 200 40 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:43 +0000] "DELETE /api/archive/log/37 HTTP/1.1" 200 66 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:43 +0000] "GET /api/archive/log?page=1&limit=20 HTTP/1.1" 200 15466 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:48 +0000] "GET /api/documents/121 HTTP/1.1" 200 40 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:50 +0000] "DELETE /api/archive/log/36 HTTP/1.1" 200 66 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:36:50 +0000] "GET /api/archive/log?page=1&limit=20 HTTP/1.1" 200 15489 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:01 +0000] "GET /api/archive/log?limit=10&page=1 HTTP/1.1" 200 7801 "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:01 +0000] "GET /api/reports/pending HTTP/1.1" 200 31210 "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:01 +0000] "GET /api/users?limit=1 HTTP/1.1" 304 - "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:08 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:08 +0000] "GET /api/master/batches?limit=20 HTTP/1.1" 200 1861 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:18 +0000] "DELETE /api/master/batch/7ee0f0b6-6049-4207-86fa-889a4ec27551 HTTP/1.1" 200 79 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:18 +0000] "GET /api/master/batches?limit=20 HTTP/1.1" 200 1505 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:22 +0000] "DELETE /api/master/batch/530d29c8-b86f-4b64-9ce9-b700b3cf882e HTTP/1.1" 200 79 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:22 +0000] "GET /api/master/batches?limit=20 HTTP/1.1" 200 1097 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:37:23 +0000] "GET /api/master/batch/BATCH-SEED-001/records HTTP/1.1" 200 18344 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:41 +0000] "POST /api/master/upload HTTP/1.1" 201 937 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:41 +0000] "GET /api/master/batches?limit=20 HTTP/1.1" 200 1453 "http://localhost:3000/master-import" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:47 +0000] "GET /api/archive/log?limit=10&page=1 HTTP/1.1" 304 - "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:47 +0000] "GET /api/reports/pending HTTP/1.1" 200 31987 "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:47 +0000] "GET /api/users?limit=1 HTTP/1.1" 304 - "http://localhost:3000/dashboard" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:38:54 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:06 +0000] "GET /api/master/search?voucher_number=1740100001&page=1&limit=25 HTTP/1.1" 200 736 "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:16 +0000] "GET /api/documents/42712 HTTP/1.1" 200 40 "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:16 +0000] "GET /api/archive-config/1 HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:16 +0000] "GET /api/archive-config/remarks?department_id=1 HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:25 +0000] "GET /api/documents/42712 HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:25 +0000] "GET /api/archive-config/1 HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:39:25 +0000] "GET /api/archive-config/remarks?department_id=1 HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+[ERROR] 2026-03-12T07:39:34.100Z POST /api/archive/submit
+SqliteError: NOT NULL constraint failed: archive_log.remarks
+    at C:\Archival Management tool\backend\src\controllers\archive.controller.js:70:10
+    at sqliteTransaction (C:\Archival Management tool\backend\node_modules\better-sqlite3\lib\methods\transaction.js:65:24)
+    at submitArchive (C:\Archival Management tool\backend\src\controllers\archive.controller.js:100:26)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:149:13)
+    at C:\Archival Management tool\backend\src\middleware\auth.js:80:3
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:284:15
+    at router.process_params (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:280:10)
+    at authenticate (C:\Archival Management tool\backend\src\middleware\auth.js:32:5)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at trim_prefix (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:328:13)
+::1 - - [12/Mar/2026:07:39:34 +0000] "POST /api/archive/submit HTTP/1.1" 500 77 "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+[ERROR] 2026-03-12T07:39:48.086Z POST /api/archive/submit
+SqliteError: NOT NULL constraint failed: archive_log.remarks
+    at C:\Archival Management tool\backend\src\controllers\archive.controller.js:70:10
+    at sqliteTransaction (C:\Archival Management tool\backend\node_modules\better-sqlite3\lib\methods\transaction.js:65:24)
+    at submitArchive (C:\Archival Management tool\backend\src\controllers\archive.controller.js:100:26)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:149:13)
+    at C:\Archival Management tool\backend\src\middleware\auth.js:80:3
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\Archival Management tool\backend\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:284:15
+    at router.process_params (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:280:10)
+    at authenticate (C:\Archival Management tool\backend\src\middleware\auth.js:32:5)
+    at Layer.handle [as handle_request] (C:\Archival Management tool\backend\node_modules\express\lib\router\layer.js:95:5)
+    at trim_prefix (C:\Archival Management tool\backend\node_modules\express\lib\router\index.js:328:13)
+::1 - - [12/Mar/2026:07:39:48 +0000] "POST /api/archive/submit HTTP/1.1" 500 77 "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:35 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/archive-log" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:35 +0000] "GET /api/archive/log?page=1&limit=25 HTTP/1.1" 200 19338 "http://localhost:3000/archive-log" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:41 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/search-archive" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:46 +0000] "GET /api/departments?active=true HTTP/1.1" 304 - "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:46 +0000] "GET /api/archive/log?page=1&limit=20 HTTP/1.1" 304 - "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:40:51 +0000] "GET /api/documents/1 HTTP/1.1" 200 40 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:07:44:23 +0000] "POST /api/auth/logout HTTP/1.1" 200 53 "http://localhost:3000/archived-records" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/1.1.6041 Chrome/144.0.7559.173 Electron/40.4.1 Safari/537.36 MSIX"
+::1 - - [12/Mar/2026:08:04:14 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:08:04:23 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
+::1 - - [12/Mar/2026:08:04:36 +0000] "POST /api/auth/login HTTP/1.1" 200 420 "-" "curl/8.18.0"
