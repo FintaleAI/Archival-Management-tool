@@ -28,7 +28,8 @@ export const usersAPI = {
   update: (id, data) => api.put(`/users/${id}`, data),
   delete: (id) => api.delete(`/users/${id}`),
   toggleStatus: (id) => api.put(`/users/${id}/toggle-status`),
-  toggleArchiveEdit: (id) => api.put(`/users/${id}/toggle-archive-edit`)
+  toggleArchiveEdit: (id) => api.put(`/users/${id}/toggle-archive-edit`),
+  resetPassword: (id, data) => api.put(`/users/${id}/reset-password`, data),
 }
 
 // Departments

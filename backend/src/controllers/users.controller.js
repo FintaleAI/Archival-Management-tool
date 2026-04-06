@@ -218,6 +218,50 @@ const toggleStatus = async (req, res, next) => {
   }
 };
 
+// ─── PUT /api/users/:id/reset-password ───────────────────────────────────────
+const resetPassword = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { new_password } = req.body;
+    const targetId = parseInt(id);
+
+    // Cannot reset your own password through this endpoint
+    if (targetId === req.user.id) {
+      return res.status(400).json({ success: false, message: 'Use your account settings to change your own password.' });
+    }
+
+    const target = await prisma.user.findUnique({ where: { id: targetId } });
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    // Only super_admin can reset another super_admin's password
+    if (target.role === 'super_admin' && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Only a super admin can reset another super admin\'s password.' });
+    }
+
+    // controller_admin can only reset passwords for users within their own department
+    if (req.user.role === 'controller_admin') {
+      if (target.departmentId !== req.user.department_id) {
+        return res.status(403).json({ success: false, message: 'You can only reset passwords for users in your own department.' });
+      }
+    }
+
+    const hash = await bcrypt.hash(new_password, 10);
+    await prisma.user.update({ where: { id: targetId }, data: { passwordHash: hash } });
+
+    logAudit(req.user.id, req.user.username, req.user.full_name, 'PASSWORD_RESET', 'user',
+      id, { targetUsername: target.username }, getIp(req), req.headers['user-agent']);
+
+    return res.json({
+      success: true,
+      message: `Password for "${target.username}" has been reset successfully.`,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // ─── PUT /api/users/:id/toggle-archive-edit ──────────────────────────────────
 const toggleArchiveEdit = async (req, res, next) => {
   try {
@@ -249,4 +293,4 @@ const toggleArchiveEdit = async (req, res, next) => {
   }
 };
 
-module.exports = { getUsers, createUser, updateUser, deleteUser, toggleStatus, toggleArchiveEdit };
+module.exports = { getUsers, createUser, updateUser, deleteUser, toggleStatus, toggleArchiveEdit, resetPassword };

@@ -76,6 +76,16 @@ const updateUserValidation = [
     .isInt({ min: 1 }).withMessage('department_id must be a positive integer.')
 ];
 
+const resetPasswordValidation = [
+  param('id').isInt({ min: 1 }).withMessage('User ID must be a positive integer.'),
+  body('new_password')
+    .notEmpty().withMessage('New password is required.')
+    .isLength({ min: 8, max: 128 }).withMessage('Password must be 8–128 characters.')
+    .matches(/[A-Z]/).withMessage('Password must contain at least one uppercase letter.')
+    .matches(/[0-9]/).withMessage('Password must contain at least one number.')
+    .matches(/[^A-Za-z0-9]/).withMessage('Password must contain at least one special character.'),
+];
+
 // ─── Departments ─────────────────────────────────────────────────────────────
 const createDepartmentValidation = [
   body('name')
@@ -150,6 +160,7 @@ module.exports = {
   loginValidation,
   createUserValidation,
   updateUserValidation,
+  resetPasswordValidation,
   createDepartmentValidation,
   updateDepartmentValidation,
   submitArchiveValidation,

@@ -4,7 +4,7 @@ import { usersAPI, departmentsAPI } from '../services/api'
 import Modal from '../components/Modal'
 import {
   Users, Plus, Search, X, Pencil, Trash2, ToggleLeft, ToggleRight,
-  Eye, EyeOff, RefreshCw, AlertCircle, UserCheck, UserX, FilePenLine
+  Eye, EyeOff, RefreshCw, AlertCircle, UserCheck, UserX, FilePenLine, KeyRound
 } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import toast from 'react-hot-toast'
@@ -205,6 +205,106 @@ function UserForm({ user, departments, onSave, onClose }) {
   )
 }
 
+function ResetPasswordModal({ user, onClose }) {
+  const [form, setForm]           = useState({ new_password: '', confirm_password: '' })
+  const [errors, setErrors]       = useState({})
+  const [loading, setLoading]     = useState(false)
+  const [showNew, setShowNew]     = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
+
+  const validate = () => {
+    const errs = {}
+    if (!form.new_password)                                        errs.new_password = 'Password is required.'
+    else if (form.new_password.length < 8)                         errs.new_password = 'Minimum 8 characters.'
+    else if (!/[A-Z]/.test(form.new_password))                     errs.new_password = 'Must contain at least one uppercase letter.'
+    else if (!/[0-9]/.test(form.new_password))                     errs.new_password = 'Must contain at least one number.'
+    else if (!/[^A-Za-z0-9]/.test(form.new_password))             errs.new_password = 'Must contain at least one special character.'
+    if (!form.confirm_password)                                    errs.confirm_password = 'Please confirm the password.'
+    else if (form.new_password !== form.confirm_password)          errs.confirm_password = 'Passwords do not match.'
+    return errs
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    const errs = validate()
+    if (Object.keys(errs).length) { setErrors(errs); return }
+    setErrors({})
+    setLoading(true)
+    try {
+      await usersAPI.resetPassword(user.id, { new_password: form.new_password })
+      toast.success(`Password for "${user.username}" reset successfully.`)
+      onClose()
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Password reset failed.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-5">
+      {/* Target user info */}
+      <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-lg border border-blue-100">
+        <div className="w-9 h-9 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+          <KeyRound size={16} className="text-blue-600" />
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-gray-800">{user.full_name || user.username}</p>
+          <p className="text-xs text-gray-500">@{user.username} · {user.email}</p>
+        </div>
+      </div>
+
+      {/* New password */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">New Password <span className="text-red-500">*</span></label>
+        <div className="relative">
+          <input
+            type={showNew ? 'text' : 'password'}
+            value={form.new_password}
+            onChange={e => { setForm(p => ({ ...p, new_password: e.target.value })); setErrors(p => ({ ...p, new_password: '' })) }}
+            className={`input-field pr-10 ${errors.new_password ? 'border-red-400' : ''}`}
+            placeholder="Min 8 chars, uppercase, number, special char"
+            autoComplete="new-password"
+          />
+          <button type="button" onClick={() => setShowNew(p => !p)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+            {showNew ? <EyeOff size={14} /> : <Eye size={14} />}
+          </button>
+        </div>
+        {errors.new_password && <p className="text-red-500 text-xs mt-1">{errors.new_password}</p>}
+      </div>
+
+      {/* Confirm password */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Confirm Password <span className="text-red-500">*</span></label>
+        <div className="relative">
+          <input
+            type={showConfirm ? 'text' : 'password'}
+            value={form.confirm_password}
+            onChange={e => { setForm(p => ({ ...p, confirm_password: e.target.value })); setErrors(p => ({ ...p, confirm_password: '' })) }}
+            className={`input-field pr-10 ${errors.confirm_password ? 'border-red-400' : ''}`}
+            placeholder="Repeat new password"
+            autoComplete="new-password"
+          />
+          <button type="button" onClick={() => setShowConfirm(p => !p)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+            {showConfirm ? <EyeOff size={14} /> : <Eye size={14} />}
+          </button>
+        </div>
+        {errors.confirm_password && <p className="text-red-500 text-xs mt-1">{errors.confirm_password}</p>}
+      </div>
+
+      <div className="flex gap-3 pt-2 border-t border-gray-100">
+        <button type="submit" disabled={loading} className="btn-primary flex items-center gap-2 flex-1">
+          {loading
+            ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            : <KeyRound size={14} />}
+          Reset Password
+        </button>
+        <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
+      </div>
+    </form>
+  )
+}
+
 function DeleteConfirm({ user, onConfirm, onClose }) {
   const [loading, setLoading] = useState(false)
   const handleDelete = async () => {
@@ -299,9 +399,10 @@ export default function UserManagement() {
     }
   }
 
-  const openEdit = (user) => { setSelectedUser(user); setModal('edit') }
-  const openDelete = (user) => { setSelectedUser(user); setModal('delete') }
-  const closeModal = () => { setModal(null); setSelectedUser(null) }
+  const openEdit          = (user) => { setSelectedUser(user); setModal('edit') }
+  const openDelete        = (user) => { setSelectedUser(user); setModal('delete') }
+  const openResetPassword = (user) => { setSelectedUser(user); setModal('reset-password') }
+  const closeModal        = () => { setModal(null); setSelectedUser(null) }
 
   const totalPages = Math.ceil(pagination.total / pagination.limit)
 
@@ -446,6 +547,13 @@ export default function UserManagement() {
                             <Pencil size={14} />
                           </button>
                           <button
+                            onClick={() => openResetPassword(user)}
+                            className="p-1.5 text-violet-500 hover:text-violet-700 hover:bg-violet-50 rounded transition-colors"
+                            title="Reset password"
+                          >
+                            <KeyRound size={14} />
+                          </button>
+                          <button
                             onClick={() => handleToggleStatus(user)}
                             className={`p-1.5 rounded transition-colors ${
                               user.is_active !== false
@@ -511,6 +619,11 @@ export default function UserManagement() {
       {modal === 'delete' && selectedUser && (
         <Modal title="Confirm Delete" onClose={closeModal} size="sm">
           <DeleteConfirm user={selectedUser} onConfirm={() => { closeModal(); fetchUsers(pagination.page) }} onClose={closeModal} />
+        </Modal>
+      )}
+      {modal === 'reset-password' && selectedUser && (
+        <Modal title="Reset User Password" onClose={closeModal} size="sm">
+          <ResetPasswordModal user={selectedUser} onClose={closeModal} />
         </Modal>
       )}
     </div>
