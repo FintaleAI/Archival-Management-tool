@@ -1,0 +1,265 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Fintale Archival Management Tool — Prisma Schema
+// Database: Neon PostgreSQL
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Neon requires connection pooling for serverless — use directUrl for migrations
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  super_admin
+  controller_admin
+  archival_user
+  hod_viewer
+}
+
+// ─── Models ───────────────────────────────────────────────────────────────────
+
+model Department {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  code        String   @unique
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  users             User[]
+  masterRecords     MasterRecord[]
+  archiveLogs       ArchiveLog[]
+  uploadBatches     UploadBatch[]
+  archiveConfigs    DeptArchiveConfig[]
+  searchColumns     DeptSearchColumn[]
+  predefinedRemarks PredefinedRemark[]
+
+  @@map("departments")
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  username       String    @unique
+  email          String    @unique
+  passwordHash   String    @map("password_hash")
+  fullName       String    @map("full_name")
+  role           Role
+  departmentId   Int?      @map("department_id")
+  isActive       Boolean   @default(true) @map("is_active")
+  canEditArchive Boolean   @default(false) @map("can_edit_archive")
+  lastLogin      DateTime? @map("last_login")
+  createdBy      Int?      @map("created_by")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  department       Department?         @relation(fields: [departmentId], references: [id])
+  uploadedRecords  MasterRecord[]      @relation("RecordUploader")
+  archivedLogs     ArchiveLog[]        @relation("LogArchiver")
+  markedFlags      ReviewFlag[]        @relation("FlagMarker")
+  auditLogs        AuditLog[]
+  uploadBatches    UploadBatch[]
+  voucherDocuments VoucherDocument[]
+  createdConfigs   DeptArchiveConfig[] @relation("ConfigCreator")
+
+  @@map("users")
+}
+
+model MasterRecord {
+  id                 Int      @id @default(autoincrement())
+  departmentId       Int      @map("department_id")
+  financialYear      String   @map("financial_year")
+  voucherNumber      String?  @map("voucher_number")
+  grnNumber          String?  @map("grn_number")
+  invoiceNumber      String?  @map("invoice_number")
+  invoiceDate        String?  @map("invoice_date")
+  vendorName         String?  @map("vendor_name")
+  vendorCode         String?  @map("vendor_code")
+  poNumber           String?  @map("po_number")
+  amount             Float?
+  transactionDate    String?  @map("transaction_date")
+  description        String?
+  documentType       String?  @map("document_type")
+  costCenter         String?  @map("cost_center")
+  glAccount          String?  @map("gl_account")
+  isArchived         Boolean  @default(false) @map("is_archived")
+  isFlaggedForReview Boolean  @default(false) @map("is_flagged_for_review")
+  uploadedBy         Int?     @map("uploaded_by")
+  uploadedAt         DateTime @default(now()) @map("uploaded_at")
+  batchId            String?  @map("batch_id")
+
+  // Relations
+  department       Department        @relation(fields: [departmentId], references: [id])
+  uploader         User?             @relation("RecordUploader", fields: [uploadedBy], references: [id])
+  archiveLogs      ArchiveLog[]
+  reviewFlags      ReviewFlag[]
+  voucherDocuments VoucherDocument[]
+
+  @@map("master_records")
+}
+
+model ArchiveLog {
+  id                 Int      @id @default(autoincrement())
+  masterRecordId     Int      @map("master_record_id")
+  departmentId       Int      @map("department_id")
+  financialYear      String   @map("financial_year")
+  voucherNumber      String?  @map("voucher_number")
+  grnNumber          String?  @map("grn_number")
+  invoiceNumber      String?  @map("invoice_number")
+  invoiceDate        String?  @map("invoice_date")
+  vendorName         String?  @map("vendor_name")
+  vendorCode         String?  @map("vendor_code")
+  poNumber           String?  @map("po_number")
+  amount             Float?
+  transactionDate    String?  @map("transaction_date")
+  description        String?
+  documentType       String?  @map("document_type")
+  costCenter         String?  @map("cost_center")
+  glAccount          String?  @map("gl_account")
+  // Stored as formatted strings to preserve the exact display format from the UI
+  remarks            String   @default("")
+  archivalRoomNumber String?  @map("archival_room_number")
+  fileNumber         String?  @map("file_number")
+  storeRackDetails   String?  @map("store_rack_details")
+  archivedBy         Int      @map("archived_by")
+  archivedByName     String   @map("archived_by_name")
+  archiveDate        String   @map("archive_date") // e.g. "2024-03-15"
+  archiveTime        String   @map("archive_time") // e.g. "14:30:00"
+  archivedAt         DateTime @default(now()) @map("archived_at")
+
+  // Relations
+  masterRecord MasterRecord @relation(fields: [masterRecordId], references: [id])
+  department   Department   @relation(fields: [departmentId], references: [id])
+  archiver     User         @relation("LogArchiver", fields: [archivedBy], references: [id])
+
+  @@map("archive_log")
+}
+
+model ReviewFlag {
+  id             Int      @id @default(autoincrement())
+  masterRecordId Int      @map("master_record_id")
+  markedBy       Int      @map("marked_by")
+  markedByName   String   @map("marked_by_name")
+  remarks        String?
+  resolved       Boolean  @default(false)
+  markedAt       DateTime @default(now()) @map("marked_at")
+
+  // Relations
+  masterRecord MasterRecord @relation(fields: [masterRecordId], references: [id])
+  marker       User         @relation("FlagMarker", fields: [markedBy], references: [id])
+
+  @@map("review_flags")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  username   String?
+  fullName   String?  @map("full_name")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  details    String? // JSON string
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id])
+
+  @@map("audit_log")
+}
+
+model UploadBatch {
+  id             Int      @id @default(autoincrement())
+  batchId        String   @unique @map("batch_id")
+  filename       String
+  departmentId   Int?     @map("department_id")
+  financialYear  String   @map("financial_year")
+  totalRecords   Int      @default(0) @map("total_records")
+  successRecords Int      @default(0) @map("success_records")
+  failedRecords  Int      @default(0) @map("failed_records")
+  isLocked       Boolean  @default(false) @map("is_locked")
+  uploadedBy     Int?     @map("uploaded_by")
+  uploadedAt     DateTime @default(now()) @map("uploaded_at")
+
+  // Relations
+  department Department? @relation(fields: [departmentId], references: [id])
+  uploader   User?       @relation(fields: [uploadedBy], references: [id])
+
+  @@map("upload_batches")
+}
+
+model VoucherDocument {
+  id             Int      @id @default(autoincrement())
+  masterRecordId Int      @map("master_record_id")
+  filename       String
+  originalName   String   @map("original_name")
+  fileSize       Int?     @map("file_size")
+  mimeType       String?  @map("mime_type")
+  uploadedBy     Int?     @map("uploaded_by")
+  uploadedByName String?  @map("uploaded_by_name")
+  uploadedAt     DateTime @default(now()) @map("uploaded_at")
+
+  // Relations
+  masterRecord MasterRecord @relation(fields: [masterRecordId], references: [id])
+  uploader     User?        @relation(fields: [uploadedBy], references: [id])
+
+  @@map("voucher_documents")
+}
+
+model DeptArchiveConfig {
+  id           Int      @id @default(autoincrement())
+  departmentId Int      @map("department_id")
+  fieldKey     String   @map("field_key")
+  fieldLabel   String   @map("field_label")
+  fieldType    String   @default("text") @map("field_type")
+  isRequired   Boolean  @default(false) @map("is_required")
+  displayOrder Int      @default(0) @map("display_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdBy    Int?     @map("created_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  department Department @relation(fields: [departmentId], references: [id])
+  creator    User?      @relation("ConfigCreator", fields: [createdBy], references: [id])
+
+  @@unique([departmentId, fieldKey])
+  @@map("dept_archive_config")
+}
+
+model PredefinedRemark {
+  id           Int     @id @default(autoincrement())
+  departmentId Int?    @map("department_id")
+  remarkText   String  @map("remark_text")
+  displayOrder Int     @default(0) @map("display_order")
+  isActive     Boolean @default(true) @map("is_active")
+
+  // Relations
+  department Department? @relation(fields: [departmentId], references: [id])
+
+  @@map("predefined_remarks")
+}
+
+model DeptSearchColumn {
+  id           Int     @id @default(autoincrement())
+  departmentId Int     @map("department_id")
+  fieldKey     String  @map("field_key")
+  fieldLabel   String  @map("field_label")
+  displayOrder Int     @default(0) @map("display_order")
+  isActive     Boolean @default(true) @map("is_active")
+
+  // Relations
+  department Department @relation(fields: [departmentId], references: [id])
+
+  @@unique([departmentId, fieldKey])
+  @@map("dept_search_columns")
+}
