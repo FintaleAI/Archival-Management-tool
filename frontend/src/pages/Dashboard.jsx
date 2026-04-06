@@ -6,10 +6,25 @@ import {
   FileArchive, Users, Clock, CheckCircle2, AlertCircle,
   TrendingUp, Search, Upload, Archive, RefreshCw, ChevronRight
 } from 'lucide-react'
-import { format, parseISO } from 'date-fns'
+import { format } from 'date-fns'
 import toast from 'react-hot-toast'
+import { formatDate } from '../utils'
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
+
+// Defined outside component to prevent re-creation on every render
+const StatCard = ({ label, value, icon: Icon, color, sub }) => (
+  <div className="card p-5 flex items-center gap-4">
+    <div className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${color}`}>
+      <Icon size={22} className="text-white" />
+    </div>
+    <div>
+      <p className="text-2xl font-bold text-gray-900">{value?.toLocaleString() ?? '-'}</p>
+      <p className="text-sm text-gray-500">{label}</p>
+      {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
+    </div>
+  </div>
+)
 
 const StatusBadge = ({ status }) => {
   const map = {
@@ -73,24 +88,6 @@ export default function Dashboard() {
   }
 
   useEffect(() => { fetchDashboard() }, [])
-
-  const StatCard = ({ label, value, icon: Icon, color, sub }) => (
-    <div className="card p-5 flex items-center gap-4">
-      <div className={`w-12 h-12 rounded-xl flex items-center justify-center flex-shrink-0 ${color}`}>
-        <Icon size={22} className="text-white" />
-      </div>
-      <div>
-        <p className="text-2xl font-bold text-gray-900">{value?.toLocaleString() ?? '-'}</p>
-        <p className="text-sm text-gray-500">{label}</p>
-        {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
-      </div>
-    </div>
-  )
-
-  const formatDate = (str) => {
-    if (!str) return '-'
-    try { return format(parseISO(str), 'dd MMM yyyy') } catch { return str }
-  }
 
   if (loading) {
     return (
@@ -216,8 +213,8 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
-                  {recentLogs.slice(0, 10).map((row, i) => (
-                    <tr key={i} className="hover:bg-gray-50 transition-colors">
+                  {recentLogs.slice(0, 10).map((row) => (
+                    <tr key={row.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs text-blue-700">
                         {row.voucher_number || '-'}
                       </td>
@@ -289,12 +286,12 @@ export default function Dashboard() {
             <div className="card p-5">
               <h3 className="font-semibold text-gray-800 mb-4">Department Progress</h3>
               <div className="space-y-3">
-                {pendingData.slice(0, 6).map((dept, i) => {
+                {pendingData.slice(0, 6).map((dept) => {
                   const total = (dept.total || 0)
                   const archived = (dept.archived || 0)
                   const pct = total > 0 ? Math.round((archived / total) * 100) : 0
                   return (
-                    <div key={i}>
+                    <div key={dept.department_id || dept.department_name || dept.department}>
                       <div className="flex justify-between text-xs text-gray-600 mb-1">
                         <span className="font-medium truncate max-w-[140px]">{dept.department_name || dept.department}</span>
                         <span>{pct}%</span>

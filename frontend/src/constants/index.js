@@ -60,6 +60,8 @@ export const PAGINATION = {
   DEFAULT_LIMIT: 25,
 };
 
+export const PAGINATION_LIMITS = [10, 25, 50];
+
 // ─── Financial Years ─────────────────────────────────────────────────────────
 // Generate FY options from 2020-21 up to current+1 year
 export function getFinancialYears() {

@@ -37,8 +37,10 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       await authAPI.logout()
-    } catch {}
-    // Cookie is cleared by the server; just reset local state
+    } catch (err) {
+      // Log but don't block — cookie expiry on the server side handles the session
+      console.error('Logout request failed (session may already be expired):', err?.message)
+    }
     setUser(null)
   }
 

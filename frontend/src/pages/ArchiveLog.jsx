@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { archiveAPI, departmentsAPI, reportsAPI, archiveConfigAPI } from '../services/api'
 import Modal from '../components/Modal'
@@ -6,6 +6,7 @@ import Pagination from '../components/Pagination'
 import RecordDetailView from '../components/archive/RecordDetailView'
 import FlagModal from '../components/archive/FlagModal'
 import { formatDate, formatCell, downloadFile, DEFAULT_SEARCH_COLS, cleanParams } from '../utils'
+import { PAGINATION_LIMITS } from '../constants'
 import { format } from 'date-fns'
 import {
   Archive, Search, X, Download, Printer, Eye, Lock,
@@ -35,19 +36,27 @@ export default function ArchiveLog() {
   const [searchCols, setSearchCols] = useState(null)
 
   const effectiveDeptId = filters.department_id || user?.department_id?.toString() || ''
+  const colsFetchRef = useRef(null)
 
   useEffect(() => {
-    if (effectiveDeptId) fetchSearchCols(effectiveDeptId)
-    else setSearchCols(null)
+    // Cancel any in-flight column fetch before starting a new one (race condition fix)
+    if (colsFetchRef.current) colsFetchRef.current.abort()
+    if (!effectiveDeptId) { setSearchCols(null); return }
+    const controller = new AbortController()
+    colsFetchRef.current = controller
+    archiveConfigAPI.getSearchColumns(effectiveDeptId, { signal: controller.signal })
+      .then(({ data }) => {
+        const cols = data?.data?.columns || []
+        setSearchCols(cols.length > 0 ? cols : null)
+      })
+      .catch(err => {
+        if (err?.name !== 'CanceledError' && err?.code !== 'ERR_CANCELED') {
+          console.error('Failed to load search columns:', err?.message)
+          setSearchCols(null)
+        }
+      })
+    return () => controller.abort()
   }, [effectiveDeptId])
-
-  const fetchSearchCols = async (deptId) => {
-    try {
-      const { data } = await archiveConfigAPI.getSearchColumns(deptId)
-      const cols = data?.data?.columns || []
-      setSearchCols(cols.length > 0 ? cols : null)
-    } catch { setSearchCols(null) }
-  }
 
   const activeCols = searchCols ?? DEFAULT_SEARCH_COLS
 
@@ -60,7 +69,9 @@ export default function ArchiveLog() {
     try {
       const { data } = await departmentsAPI.getAll({ active: true })
       setDepartments(data?.data?.departments || data?.data || [])
-    } catch {}
+    } catch (err) {
+      console.error('Failed to load departments:', err?.message)
+    }
   }
 
   const fetchRecords = async (page = 1, overrideFilters = null) => {
@@ -188,7 +199,7 @@ export default function ArchiveLog() {
               onChange={e => setPagination(p => ({ ...p, limit: Number(e.target.value) }))}
               className="border border-gray-300 rounded px-2 py-1.5 text-sm"
             >
-              {[10, 25, 50].map(n => <option key={n}>{n}</option>)}
+              {PAGINATION_LIMITS.map(n => <option key={n}>{n}</option>)}
             </select>
           </div>
         </div>
@@ -231,7 +242,7 @@ export default function ArchiveLog() {
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {records.map((row, i) => (
-                    <tr key={row.id || i} className={`hover:bg-gray-50 transition-colors ${row.is_flagged_for_review ? 'bg-orange-50/40' : ''}`}>
+                    <tr key={row.id} className={`hover:bg-gray-50 transition-colors ${row.is_flagged_for_review ? 'bg-orange-50/40' : ''}`}>
                       <td className="px-3 py-3 text-gray-400 text-xs">{(pagination.page - 1) * pagination.limit + i + 1}</td>
                       {activeCols.map(c => (
                         <td

@@ -3,6 +3,7 @@ import { auditAPI } from '../services/api'
 import { ClipboardList, Search, X, Download, ChevronLeft, ChevronRight, RefreshCw, Info } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import toast from 'react-hot-toast'
+import { PAGINATION_LIMITS } from '../constants'
 
 const downloadFile = (blob, filename) => {
   const url = window.URL.createObjectURL(blob)
@@ -205,7 +206,7 @@ export default function AuditLog() {
               onChange={e => setPagination(p => ({ ...p, limit: Number(e.target.value) }))}
               className="border border-gray-300 rounded px-2 py-1.5 text-sm"
             >
-              {[10, 25, 50].map(n => <option key={n}>{n}</option>)}
+              {PAGINATION_LIMITS.map(n => <option key={n}>{n}</option>)}
             </select>
             <button onClick={() => fetchLogs(pagination.page)} className="p-1.5 text-gray-400 hover:text-gray-600 rounded">
               <RefreshCw size={15} />

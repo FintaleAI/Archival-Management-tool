@@ -4,7 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { ActiveDeptProvider } from './context/ActiveDeptContext'
 import Layout from './components/Layout'
 import LoadingSpinner from './components/LoadingSpinner'
-import { ROLES, ROUTES } from './constants'
+import { ROLES, ALL_ROLES, ROUTES } from './constants'
 
 // ─── Lazy-loaded pages (route-based code splitting) ──────────────────────────
 // Each page is loaded only when the user navigates to it, reducing initial bundle size.
@@ -59,8 +59,12 @@ const AppRoutes = () => {
             </ProtectedRoute>
           } />
 
-          <Route path={ROUTES.ARCHIVE_LOG}      element={<ArchiveLog />} />
-          <Route path={ROUTES.ARCHIVED_RECORDS} element={<ArchivedRecords />} />
+          <Route path={ROUTES.ARCHIVE_LOG} element={
+            <ProtectedRoute roles={ALL_ROLES}><ArchiveLog /></ProtectedRoute>
+          } />
+          <Route path={ROUTES.ARCHIVED_RECORDS} element={
+            <ProtectedRoute roles={ALL_ROLES}><ArchivedRecords /></ProtectedRoute>
+          } />
 
           <Route path={ROUTES.AUDIT_LOG} element={
             <ProtectedRoute roles={[ROLES.SUPER_ADMIN, ROLES.CONTROLLER_ADMIN]}>

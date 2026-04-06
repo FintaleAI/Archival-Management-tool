@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { format, parseISO } from 'date-fns'
 import toast from 'react-hot-toast'
+import { PAGINATION_LIMITS } from '../constants'
 
 const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
 
@@ -754,7 +755,7 @@ export default function SearchArchive() {
               onChange={e => setPagination(p => ({ ...p, limit: Number(e.target.value) }))}
               className="border border-gray-300 rounded px-2 py-1 text-sm"
             >
-              {[10, 25, 50].map(n => <option key={n}>{n}</option>)}
+              {PAGINATION_LIMITS.map(n => <option key={n}>{n}</option>)}
             </select>
           </div>
         </div>

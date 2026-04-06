@@ -16,10 +16,19 @@ export default function Modal({ title, onClose, children, size = 'md', hideClose
 
   useEffect(() => {
     document.addEventListener('keydown', handleEsc)
+    // Track how many modals are open so nested modals don't prematurely
+    // restore scrolling when only the inner one closes.
+    const count = parseInt(document.body.dataset.modalCount || '0', 10)
+    document.body.dataset.modalCount = count + 1
     document.body.style.overflow = 'hidden'
     return () => {
       document.removeEventListener('keydown', handleEsc)
-      document.body.style.overflow = ''
+      const next = parseInt(document.body.dataset.modalCount || '1', 10) - 1
+      document.body.dataset.modalCount = next
+      if (next <= 0) {
+        document.body.style.overflow = ''
+        delete document.body.dataset.modalCount
+      }
     }
   }, [handleEsc])
 

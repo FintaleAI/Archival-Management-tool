@@ -1,25 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { archiveAPI, departmentsAPI, documentsAPI } from '../services/api'
+import Pagination from '../components/Pagination'
 import {
-  Archive, Search, ChevronLeft, ChevronRight, Eye, Trash2,
+  Archive, Search, Eye, Trash2,
   Download, FileText, Paperclip, MapPin, X, RefreshCw,
-  Filter, Building2, Calendar, AlertTriangle, Edit2, Save, Upload, Plus
+  Building2, Calendar, AlertTriangle, Edit2, Save, Plus
 } from 'lucide-react'
-import { format, parseISO } from 'date-fns'
 import toast from 'react-hot-toast'
-
-const INR = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
-
-function formatDate(str) {
-  if (!str) return '-'
-  try { return format(parseISO(str), 'dd MMM yyyy') } catch { return str }
-}
-
-function formatDateTime(str) {
-  if (!str) return '-'
-  try { return format(parseISO(str), 'dd MMM yyyy, hh:mm a') } catch { return str }
-}
+import { INR, formatDate, formatDateTime } from '../utils'
 
 // ── Documents panel for an archived record ──────────────────────────────────
 function AttachmentsPanel({ masterRecordId, canEdit }) {
@@ -33,7 +22,10 @@ function AttachmentsPanel({ masterRecordId, canEdit }) {
     setLoading(true)
     documentsAPI.getForRecord(masterRecordId)
       .then(r => setDocs(r.data?.data?.documents || []))
-      .catch(() => {})
+      .catch(err => {
+        console.error('Failed to load attachments:', err?.message)
+        toast.error('Failed to load attachments')
+      })
       .finally(() => setLoading(false))
   }
 
@@ -179,7 +171,7 @@ function RecordDrawer({ entry: initialEntry, onClose, onDelete, canDelete, curre
             <h3 className="text-base font-semibold text-gray-800">Archived Record</h3>
             <p className="text-xs text-gray-500 mt-0.5">{entry.voucher_number || `Archive #${entry.id}`}</p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100">
+          <button onClick={onClose} aria-label="Close drawer" className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100">
             <X size={16} />
           </button>
         </div>
@@ -372,23 +364,24 @@ export default function ArchivedRecords() {
   })
 
   useEffect(() => {
-    if (hasRole('super_admin', 'controller_admin')) {
-      departmentsAPI.getAll({ active: true })
-        .then(r => setDepartments(r.data?.data?.departments || r.data?.data || []))
-        .catch(() => {})
-    }
+    if (!hasRole('super_admin', 'controller_admin')) return
+    departmentsAPI.getAll({ active: true })
+      .then(r => setDepartments(r.data?.data?.departments || r.data?.data || []))
+      .catch(err => console.error('Failed to load departments:', err?.message))
   }, [])
 
-  const fetchEntries = useCallback(async (page = 1) => {
+  const fetchEntries = useCallback(async (page = 1, overrideFilters = null) => {
     setLoading(true)
+    const f = overrideFilters ?? filters
     try {
-      const params = { ...filters, page, limit: pagination.limit }
+      const params = { ...f, page, limit: pagination.limit }
       // Remove empty params
       Object.keys(params).forEach(k => { if (!params[k]) delete params[k] })
       const { data } = await archiveAPI.getLog(params)
       setEntries(data?.data?.entries || [])
       setPagination(p => ({ ...p, page, total: data?.data?.pagination?.total || 0 }))
-    } catch {
+    } catch (err) {
+      console.error('Failed to load archived records:', err?.message)
       toast.error('Failed to load archived records')
     } finally {
       setLoading(false)
@@ -405,15 +398,16 @@ export default function ArchivedRecords() {
   }
 
   const handleReset = () => {
-    setFilters({
+    const reset = {
       department_id: defaultDeptId,
       financial_year: '',
       voucher_number: '',
       vendor_name: '',
       start_date: '',
       end_date: '',
-    })
-    setTimeout(() => fetchEntries(1), 0)
+    }
+    setFilters(reset)
+    fetchEntries(1, reset)
   }
 
   const handleDelete = async (id) => {
@@ -426,8 +420,6 @@ export default function ArchivedRecords() {
       throw err  // re-throw so drawer knows to keep open
     }
   }
-
-  const totalPages = Math.ceil(pagination.total / pagination.limit)
 
   return (
     <div className="space-y-5">
@@ -548,7 +540,7 @@ export default function ArchivedRecords() {
           </p>
           {pagination.total > 0 && (
             <p className="text-xs text-gray-400">
-              Page {pagination.page} of {totalPages}
+              Page {pagination.page} of {Math.ceil(pagination.total / pagination.limit)}
             </p>
           )}
         </div>
@@ -625,14 +617,16 @@ export default function ArchivedRecords() {
                             onClick={() => setSelectedEntry(entry)}
                             className="p-1.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
                             title="View Details"
+                            aria-label={`View details for ${entry.voucher_number || `record ${entry.id}`}`}
                           >
                             <Eye size={14} />
                           </button>
                           {canDelete && (
                             <button
-                              onClick={() => { setSelectedEntry(entry) }}
+                              onClick={() => setSelectedEntry(entry)}
                               className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                               title="Delete Record"
+                              aria-label={`Delete ${entry.voucher_number || `record ${entry.id}`}`}
                             >
                               <Trash2 size={14} />
                             </button>
@@ -645,47 +639,12 @@ export default function ArchivedRecords() {
               </table>
             </div>
 
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100">
-                <button
-                  onClick={() => fetchEntries(pagination.page - 1)}
-                  disabled={pagination.page <= 1}
-                  className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  <ChevronLeft size={16} /> Previous
-                </button>
-                <div className="flex gap-1">
-                  {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-                    let pg
-                    if (totalPages <= 7) pg = i + 1
-                    else if (pagination.page <= 4) pg = i + 1
-                    else if (pagination.page >= totalPages - 3) pg = totalPages - 6 + i
-                    else pg = pagination.page - 3 + i
-                    return (
-                      <button
-                        key={pg}
-                        onClick={() => fetchEntries(pg)}
-                        className={`w-8 h-8 text-sm rounded-lg font-medium transition-colors ${
-                          pg === pagination.page
-                            ? 'bg-blue-600 text-white'
-                            : 'text-gray-600 hover:bg-gray-100'
-                        }`}
-                      >
-                        {pg}
-                      </button>
-                    )
-                  })}
-                </div>
-                <button
-                  onClick={() => fetchEntries(pagination.page + 1)}
-                  disabled={pagination.page >= totalPages}
-                  className="flex items-center gap-1 text-sm text-gray-600 hover:text-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  Next <ChevronRight size={16} />
-                </button>
-              </div>
-            )}
+            <Pagination
+              page={pagination.page}
+              limit={pagination.limit}
+              total={pagination.total}
+              onPageChange={(p) => fetchEntries(p)}
+            />
           </>
         )}
       </div>
