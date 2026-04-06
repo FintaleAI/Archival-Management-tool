@@ -1,12 +1,8 @@
-const jwt = require('jsonwebtoken');
-const { db } = require('../config/database');
+const jwt    = require('jsonwebtoken');
+const prisma  = require('../config/prisma');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
-/**
- * Extracts the JWT from the request.
- * Priority: 1) HttpOnly cookie `auth_token`  2) Bearer header (API clients / backwards-compat)
- */
 function extractToken(req) {
   if (req.cookies?.auth_token) return req.cookies.auth_token;
   const authHeader = req.headers.authorization;
@@ -15,10 +11,10 @@ function extractToken(req) {
 }
 
 /**
- * authenticate - Verifies the JWT.
- * Attaches the user record to req.user on success.
+ * authenticate — verifies the JWT and attaches a snake_case user object to
+ * req.user (matching the shape all controllers already expect).
  */
-const authenticate = (req, res, next) => {
+const authenticate = async (req, res, next) => {
   try {
     const token = extractToken(req);
     if (!token) {
@@ -27,18 +23,36 @@ const authenticate = (req, res, next) => {
 
     const decoded = jwt.verify(token, JWT_SECRET);
 
-    // Confirm user still exists and is active in the DB
-    const user = db.prepare(`
-      SELECT id, username, email, full_name, role, department_id, is_active
-      FROM users
-      WHERE id = ?
-    `).get(decoded.id);
+    const user = await prisma.user.findUnique({
+      where:  { id: decoded.id },
+      select: {
+        id:           true,
+        username:     true,
+        email:        true,
+        fullName:     true,
+        role:         true,
+        departmentId: true,
+        isActive:     true,
+        canEditArchive: true,
+      },
+    });
 
-    if (!user || !user.is_active) {
+    if (!user || !user.isActive) {
       return res.status(401).json({ success: false, message: 'Invalid or expired token.' });
     }
 
-    req.user = user;
+    // Normalise to snake_case so all controllers continue to work unchanged
+    req.user = {
+      id:              user.id,
+      username:        user.username,
+      email:           user.email,
+      full_name:       user.fullName,
+      role:            user.role,
+      department_id:   user.departmentId,
+      is_active:       user.isActive,
+      can_edit_archive: user.canEditArchive,
+    };
+
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
@@ -48,32 +62,27 @@ const authenticate = (req, res, next) => {
   }
 };
 
-/**
- * optionalAuth - Like authenticate but does not reject unauthenticated requests.
- * Sets req.user if a valid token is present, otherwise leaves it undefined.
- */
-const optionalAuth = (req, res, next) => {
+const optionalAuth = async (req, res, next) => {
   try {
     const token = extractToken(req);
     if (!token) return next();
     const decoded = jwt.verify(token, JWT_SECRET);
-    const user = db.prepare(`
-      SELECT id, username, email, full_name, role, department_id, is_active
-      FROM users WHERE id = ?
-    `).get(decoded.id);
-    if (user && user.is_active) {
-      req.user = user;
+    const user = await prisma.user.findUnique({
+      where:  { id: decoded.id },
+      select: { id: true, username: true, email: true, fullName: true, role: true, departmentId: true, isActive: true, canEditArchive: true },
+    });
+    if (user?.isActive) {
+      req.user = {
+        id: user.id, username: user.username, email: user.email,
+        full_name: user.fullName, role: user.role,
+        department_id: user.departmentId, is_active: user.isActive,
+        can_edit_archive: user.canEditArchive,
+      };
     }
-  } catch (_) {
-    // ignore – optional auth
-  }
+  } catch (_) { /* optional — ignore */ }
   next();
 };
 
-/**
- * requireRole - Role-based access control.
- * Usage: requireRole('super_admin', 'controller_admin')
- */
 const requireRole = (...roles) => (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ success: false, message: 'Not authenticated.' });
@@ -81,15 +90,12 @@ const requireRole = (...roles) => (req, res, next) => {
   if (!roles.includes(req.user.role)) {
     return res.status(403).json({
       success: false,
-      message: `Access denied. Required role(s): ${roles.join(', ')}.`
+      message: `Access denied. Required role(s): ${roles.join(', ')}.`,
     });
   }
   next();
 };
 
-/**
- * authorize - Alias for requireRole; checks that req.user has one of the given roles.
- */
 const authorize = (...roles) => (req, res, next) => {
   if (!req.user || !roles.includes(req.user.role)) {
     return res.status(403).json({ success: false, message: 'Insufficient permissions.' });

@@ -1,170 +1,242 @@
-const { db, logAudit } = require('../config/database');
+const prisma = require('../config/prisma');
+const { logAudit } = require('../utils/dbUtils');
 
-// GET /api/archive-config/:departmentId — get field config
-const getConfig = (req, res) => {
+// ─── GET /api/archive-config/:departmentId ────────────────────────────────────
+const getConfig = async (req, res) => {
   try {
-    const { departmentId } = req.params;
-    const fields = db.prepare(`
-      SELECT * FROM dept_archive_config
-      WHERE department_id = ? AND is_active = 1
-      ORDER BY display_order ASC
-    `).all(departmentId);
-    res.json({ success: true, data: { fields } });
+    const fields = await prisma.deptArchiveConfig.findMany({
+      where:   { departmentId: parseInt(req.params.departmentId), isActive: true },
+      orderBy: { displayOrder: 'asc' },
+    });
+    res.json({
+      success: true,
+      data: {
+        fields: fields.map(f => ({
+          id:            f.id,
+          department_id: f.departmentId,
+          field_key:     f.fieldKey,
+          field_label:   f.fieldLabel,
+          field_type:    f.fieldType,
+          is_required:   f.isRequired,
+          display_order: f.displayOrder,
+          is_active:     f.isActive,
+          created_by:    f.createdBy,
+          created_at:    f.createdAt,
+        })),
+      },
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// PUT /api/archive-config/:departmentId — replace field config
-const updateConfig = (req, res) => {
+// ─── PUT /api/archive-config/:departmentId ────────────────────────────────────
+const updateConfig = async (req, res) => {
   try {
-    const { departmentId } = req.params;
-    const { fields } = req.body; // array of { field_key, field_label, field_type, is_required, display_order }
-    if (!Array.isArray(fields)) return res.status(400).json({ success: false, message: 'fields must be an array' });
+    const deptId = parseInt(req.params.departmentId);
+    const { fields } = req.body;
+    if (!Array.isArray(fields)) {
+      return res.status(400).json({ success: false, message: 'fields must be an array' });
+    }
 
-    // Deactivate all existing fields for this dept
-    db.prepare('UPDATE dept_archive_config SET is_active = 0 WHERE department_id = ?').run(departmentId);
+    await prisma.$transaction(async (tx) => {
+      // Deactivate all existing fields for this department
+      await tx.deptArchiveConfig.updateMany({
+        where: { departmentId: deptId },
+        data:  { isActive: false },
+      });
 
-    // Upsert new fields
-    const upsert = db.prepare(`
-      INSERT INTO dept_archive_config (department_id, field_key, field_label, field_type, is_required, display_order, is_active, created_by)
-      VALUES (@department_id, @field_key, @field_label, @field_type, @is_required, @display_order, 1, @created_by)
-      ON CONFLICT(department_id, field_key) DO UPDATE SET
-        field_label = excluded.field_label,
-        field_type = excluded.field_type,
-        is_required = excluded.is_required,
-        display_order = excluded.display_order,
-        is_active = 1
-    `);
-    const insertMany = db.transaction(() => {
+      // Upsert each field
       for (const f of fields) {
-        upsert.run({
-          department_id: departmentId,
-          field_key: f.field_key,
-          field_label: f.field_label,
-          field_type: f.field_type || 'text',
-          is_required: f.is_required ? 1 : 0,
-          display_order: f.display_order || 0,
-          created_by: req.user.id
+        await tx.deptArchiveConfig.upsert({
+          where:  { departmentId_fieldKey: { departmentId: deptId, fieldKey: f.field_key } },
+          update: {
+            fieldLabel:   f.field_label,
+            fieldType:    f.field_type || 'text',
+            isRequired:   Boolean(f.is_required),
+            displayOrder: f.display_order || 0,
+            isActive:     true,
+          },
+          create: {
+            departmentId: deptId,
+            fieldKey:     f.field_key,
+            fieldLabel:   f.field_label,
+            fieldType:    f.field_type || 'text',
+            isRequired:   Boolean(f.is_required),
+            displayOrder: f.display_order || 0,
+            isActive:     true,
+            createdBy:    req.user.id,
+          },
         });
       }
     });
-    insertMany();
-    logAudit(req.user.id, req.user.username, req.user.full_name, 'DEPT_CONFIG_UPDATE', 'dept_archive_config', departmentId, { fields_count: fields.length }, req.ip, req.headers['user-agent']);
+
+    logAudit(req.user.id, req.user.username, req.user.full_name, 'DEPT_CONFIG_UPDATE',
+      'dept_archive_config', deptId, { fields_count: fields.length }, req.ip, req.headers['user-agent']);
+
     res.json({ success: true, message: 'Configuration saved' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// GET /api/archive-config/remarks — get all predefined remarks
-const getRemarks = (req, res) => {
+// ─── GET /api/archive-config/remarks ─────────────────────────────────────────
+const getRemarks = async (req, res) => {
   try {
     const { department_id } = req.query;
-    const remarks = db.prepare(`
-      SELECT * FROM predefined_remarks
-      WHERE is_active = 1
-        AND (department_id IS NULL OR department_id = ?)
-      ORDER BY display_order ASC
-    `).all(department_id || null);
-    res.json({ success: true, data: { remarks } });
+    const remarks = await prisma.predefinedRemark.findMany({
+      where: {
+        isActive: true,
+        OR: [
+          { departmentId: null },
+          ...(department_id ? [{ departmentId: parseInt(department_id) }] : []),
+        ],
+      },
+      orderBy: { displayOrder: 'asc' },
+    });
+    res.json({
+      success: true,
+      data: {
+        remarks: remarks.map(r => ({
+          id:            r.id,
+          department_id: r.departmentId,
+          remark_text:   r.remarkText,
+          display_order: r.displayOrder,
+          is_active:     r.isActive,
+        })),
+      },
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// POST /api/archive-config/remarks — add a predefined remark
-const addRemark = (req, res) => {
+// ─── POST /api/archive-config/remarks ────────────────────────────────────────
+const addRemark = async (req, res) => {
   try {
     const { remark_text, department_id } = req.body;
-    if (!remark_text?.trim()) return res.status(400).json({ success: false, message: 'remark_text required' });
-    const maxOrder = db.prepare('SELECT MAX(display_order) as mo FROM predefined_remarks').get().mo || 0;
-    const result = db.prepare(`
-      INSERT INTO predefined_remarks (department_id, remark_text, display_order)
-      VALUES (?, ?, ?)
-    `).run(department_id || null, remark_text.trim(), maxOrder + 1);
-    res.json({ success: true, data: { id: result.lastInsertRowid } });
+    if (!remark_text?.trim()) {
+      return res.status(400).json({ success: false, message: 'remark_text required' });
+    }
+
+    const maxOrder = await prisma.predefinedRemark.aggregate({ _max: { displayOrder: true } });
+    const nextOrder = (maxOrder._max.displayOrder ?? 0) + 1;
+
+    const remark = await prisma.predefinedRemark.create({
+      data: {
+        departmentId: department_id ? parseInt(department_id) : null,
+        remarkText:   remark_text.trim(),
+        displayOrder: nextOrder,
+      },
+    });
+
+    res.json({ success: true, data: { id: remark.id } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// DELETE /api/archive-config/remarks/:id
-const deleteRemark = (req, res) => {
+// ─── DELETE /api/archive-config/remarks/:id ──────────────────────────────────
+const deleteRemark = async (req, res) => {
   try {
-    db.prepare('UPDATE predefined_remarks SET is_active = 0 WHERE id = ?').run(req.params.id);
+    await prisma.predefinedRemark.update({
+      where: { id: parseInt(req.params.id) },
+      data:  { isActive: false },
+    });
     res.json({ success: true, message: 'Remark deleted' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// GET /api/archive-config/:departmentId/search-columns
-const getSearchColumns = (req, res) => {
+// ─── GET /api/archive-config/:departmentId/search-columns ─────────────────────
+const getSearchColumns = async (req, res) => {
   try {
-    const { departmentId } = req.params;
-    const columns = db.prepare(`
-      SELECT * FROM dept_search_columns
-      WHERE department_id = ? AND is_active = 1
-      ORDER BY display_order ASC
-    `).all(departmentId);
-    res.json({ success: true, data: { columns } });
+    const columns = await prisma.deptSearchColumn.findMany({
+      where:   { departmentId: parseInt(req.params.departmentId), isActive: true },
+      orderBy: { displayOrder: 'asc' },
+    });
+    res.json({
+      success: true,
+      data: {
+        columns: columns.map(c => ({
+          id:            c.id,
+          department_id: c.departmentId,
+          field_key:     c.fieldKey,
+          field_label:   c.fieldLabel,
+          display_order: c.displayOrder,
+          is_active:     c.isActive,
+        })),
+      },
+    });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// PUT /api/archive-config/:departmentId/search-columns
-const updateSearchColumns = (req, res) => {
+// ─── PUT /api/archive-config/:departmentId/search-columns ─────────────────────
+const updateSearchColumns = async (req, res) => {
   try {
-    const { departmentId } = req.params;
-    const { columns } = req.body; // [{ field_key, field_label, display_order }]
-    if (!Array.isArray(columns)) return res.status(400).json({ success: false, message: 'columns must be an array' });
+    const deptId = parseInt(req.params.departmentId);
+    const { columns } = req.body;
+    if (!Array.isArray(columns)) {
+      return res.status(400).json({ success: false, message: 'columns must be an array' });
+    }
 
-    // Deactivate all existing
-    db.prepare('UPDATE dept_search_columns SET is_active = 0 WHERE department_id = ?').run(departmentId);
+    await prisma.$transaction(async (tx) => {
+      await tx.deptSearchColumn.updateMany({
+        where: { departmentId: deptId },
+        data:  { isActive: false },
+      });
 
-    // Upsert new columns
-    const upsert = db.prepare(`
-      INSERT INTO dept_search_columns (department_id, field_key, field_label, display_order, is_active)
-      VALUES (@department_id, @field_key, @field_label, @display_order, 1)
-      ON CONFLICT(department_id, field_key) DO UPDATE SET
-        field_label   = excluded.field_label,
-        display_order = excluded.display_order,
-        is_active     = 1
-    `);
-    const insertMany = db.transaction(() => {
       for (const c of columns) {
-        upsert.run({
-          department_id: departmentId,
-          field_key: c.field_key,
-          field_label: c.field_label,
-          display_order: c.display_order || 0
+        await tx.deptSearchColumn.upsert({
+          where:  { departmentId_fieldKey: { departmentId: deptId, fieldKey: c.field_key } },
+          update: { fieldLabel: c.field_label, displayOrder: c.display_order || 0, isActive: true },
+          create: { departmentId: deptId, fieldKey: c.field_key, fieldLabel: c.field_label, displayOrder: c.display_order || 0, isActive: true },
         });
       }
     });
-    insertMany();
-    logAudit(req.user.id, req.user.username, req.user.full_name, 'SEARCH_COLS_UPDATE', 'dept_search_columns', departmentId, { count: columns.length }, req.ip, req.headers['user-agent']);
+
+    logAudit(req.user.id, req.user.username, req.user.full_name, 'SEARCH_COLS_UPDATE',
+      'dept_search_columns', deptId, { count: columns.length }, req.ip, req.headers['user-agent']);
+
     res.json({ success: true, message: 'Search columns saved' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-// GET /api/archive-config/field-keys — all unique field_keys across all dept configs
-const getCustomFieldKeys = (req, res) => {
+// ─── GET /api/archive-config/field-keys ──────────────────────────────────────
+const getCustomFieldKeys = async (req, res) => {
   try {
-    const archiveKeys = db.prepare(
-      'SELECT DISTINCT field_key FROM dept_archive_config WHERE is_active = 1'
-    ).all().map(r => r.field_key);
-    const searchKeys = db.prepare(
-      'SELECT DISTINCT field_key FROM dept_search_columns WHERE is_active = 1'
-    ).all().map(r => r.field_key);
-    const allKeys = [...new Set([...archiveKeys, ...searchKeys])];
+    const [archiveRows, searchRows] = await Promise.all([
+      prisma.deptArchiveConfig.findMany({
+        where:  { isActive: true },
+        select: { fieldKey: true },
+        distinct: ['fieldKey'],
+      }),
+      prisma.deptSearchColumn.findMany({
+        where:  { isActive: true },
+        select: { fieldKey: true },
+        distinct: ['fieldKey'],
+      }),
+    ]);
+
+    const allKeys = [...new Set([
+      ...archiveRows.map(r => r.fieldKey),
+      ...searchRows.map(r => r.fieldKey),
+    ])];
+
     res.json({ success: true, data: { field_keys: allKeys } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
 };
 
-module.exports = { getConfig, updateConfig, getRemarks, addRemark, deleteRemark, getSearchColumns, updateSearchColumns, getCustomFieldKeys };
+module.exports = {
+  getConfig, updateConfig,
+  getRemarks, addRemark, deleteRemark,
+  getSearchColumns, updateSearchColumns,
+  getCustomFieldKeys,
+};

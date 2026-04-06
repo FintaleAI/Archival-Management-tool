@@ -1,4 +1,8 @@
-const { getAgent, loginAsAdmin } = require('./helpers/testApp');
+const { getAgent, loginAsAdmin, resetTestDatabase } = require('./helpers/testApp');
+
+beforeAll(async () => {
+  await resetTestDatabase();
+});
 
 describe('POST /api/auth/login', () => {
   test('returns 200 and user object on valid credentials', async () => {
@@ -11,7 +15,7 @@ describe('POST /api/auth/login', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.data.user).toMatchObject({
       username: 'admin',
-      role: 'super_admin'
+      role:     'super_admin',
     });
     // Token must NOT be in response body (HttpOnly cookie instead)
     expect(res.body.data.token).toBeUndefined();

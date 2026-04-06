@@ -1,7 +1,11 @@
-const { loginAsAdmin, createTestDepartment } = require('./helpers/testApp');
+const { loginAsAdmin, resetTestDatabase, createTestDepartment } = require('./helpers/testApp');
 
 describe('Departments API', () => {
   let agent;
+
+  beforeAll(async () => {
+    await resetTestDatabase();
+  });
 
   beforeEach(async () => {
     agent = await loginAsAdmin();
@@ -54,7 +58,7 @@ describe('Departments API', () => {
 
   describe('PUT /api/departments/:id', () => {
     test('updates department name', async () => {
-      const id = createTestDepartment({ name: 'Old Name', code: 'OLD' });
+      const id = await createTestDepartment({ name: 'Old Name', code: 'OLD' });
       const res = await agent
         .put(`/api/departments/${id}`)
         .send({ name: 'New Name' });
@@ -64,7 +68,7 @@ describe('Departments API', () => {
     });
 
     test('returns 400 for invalid code format', async () => {
-      const id = createTestDepartment({ name: 'Test Dep', code: 'TDP' });
+      const id = await createTestDepartment({ name: 'Test Dep', code: 'TDP' });
       const res = await agent
         .put(`/api/departments/${id}`)
         .send({ code: 'invalid code!' }); // spaces/special chars not allowed

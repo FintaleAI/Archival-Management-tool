@@ -1,49 +1,50 @@
 const { v4: uuidv4 } = require('uuid');
-const path = require('path');
-const fs = require('fs');
-const { db, logAudit } = require('../config/database');
+const path   = require('path');
+const fs     = require('fs');
+const prisma  = require('../config/prisma');
+const { logAudit, formatRecord } = require('../utils/dbUtils');
 const { parseExcelFile } = require('../services/excel.service');
 
 function getIp(req) {
   return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || 'unknown';
 }
 
-// ─── Helper: enforce department scope ────────────────────────────────────────
-// controller_admin and archival_user can only access their own department
 function canAccessDepartment(user, departmentId) {
   if (user.role === 'super_admin') return true;
   return user.department_id === parseInt(departmentId);
 }
 
+const RECORD_INCLUDE = {
+  department: { select: { name: true, code: true } },
+  uploader:   { select: { fullName: true } },
+};
+
 // ─── POST /api/master/upload ──────────────────────────────────────────────────
-const uploadMaster = (req, res, next) => {
+const uploadMaster = async (req, res, next) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file uploaded. Send file in "file" field.' });
     }
 
     const { department_id, financial_year } = req.body;
-
     if (!department_id || !financial_year) {
-      // Clean up file
       fs.unlink(req.file.path, () => {});
       return res.status(400).json({ success: false, message: 'department_id and financial_year are required.' });
     }
 
-    // Check department scope
     if (!canAccessDepartment(req.user, department_id)) {
       fs.unlink(req.file.path, () => {});
       return res.status(403).json({ success: false, message: 'Access denied to this department.' });
     }
 
-    // Verify department exists
-    const dept = db.prepare('SELECT id FROM departments WHERE id = ? AND is_active = 1').get(parseInt(department_id));
+    const dept = await prisma.department.findFirst({
+      where: { id: parseInt(department_id), isActive: true },
+    });
     if (!dept) {
       fs.unlink(req.file.path, () => {});
       return res.status(404).json({ success: false, message: 'Department not found or inactive.' });
     }
 
-    // Parse the Excel file
     let parseResult;
     try {
       parseResult = parseExcelFile(req.file.path);
@@ -60,71 +61,60 @@ const uploadMaster = (req, res, next) => {
     }
 
     const batchId = uuidv4();
-    let successCount = 0;
-    let failedCount = 0;
     const rowErrors = [...errors];
 
-    // Insert records in a single transaction for performance
-    const insertRecord = db.prepare(`
-      INSERT INTO master_records
-        (department_id, financial_year, voucher_number, grn_number, invoice_number,
-         invoice_date, vendor_name, vendor_code, po_number,
-         amount, transaction_date, description, document_type,
-         cost_center, gl_account, is_archived, is_flagged_for_review, uploaded_by, batch_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
-    `);
+    // Insert all records + batch row in a single transaction
+    const { successCount, failedCount } = await prisma.$transaction(async (tx) => {
+      let successCount = 0;
+      let failedCount  = 0;
 
-    const insertBatch = db.transaction((recs) => {
-      for (let i = 0; i < recs.length; i++) {
-        const r = recs[i];
+      for (let i = 0; i < records.length; i++) {
+        const r = records[i];
         try {
-          insertRecord.run(
-            parseInt(department_id),
-            financial_year.trim(),
-            r.voucher_number || null,
-            r.grn_number || null,
-            r.invoice_number || null,
-            r.invoice_date || null,
-            r.vendor_name || null,
-            r.vendor_code || null,
-            r.po_number || null,
-            r.amount !== undefined ? r.amount : null,
-            r.transaction_date || null,
-            r.description || null,
-            r.document_type || null,
-            r.cost_center || null,
-            r.gl_account || null,
-            req.user.id,
-            batchId
-          );
+          await tx.masterRecord.create({
+            data: {
+              departmentId:    parseInt(department_id),
+              financialYear:   financial_year.trim(),
+              voucherNumber:   r.voucher_number   || null,
+              grnNumber:       r.grn_number       || null,
+              invoiceNumber:   r.invoice_number   || null,
+              invoiceDate:     r.invoice_date     || null,
+              vendorName:      r.vendor_name      || null,
+              vendorCode:      r.vendor_code      || null,
+              poNumber:        r.po_number        || null,
+              amount:          r.amount           != null ? r.amount : null,
+              transactionDate: r.transaction_date || null,
+              description:     r.description      || null,
+              documentType:    r.document_type    || null,
+              costCenter:      r.cost_center      || null,
+              glAccount:       r.gl_account       || null,
+              uploadedBy:      req.user.id,
+              batchId,
+            },
+          });
           successCount++;
         } catch (rowErr) {
           failedCount++;
           rowErrors.push(`Row ${i + 2}: ${rowErr.message}`);
         }
       }
+
+      await tx.uploadBatch.create({
+        data: {
+          batchId,
+          filename:       req.file.originalname,
+          departmentId:   parseInt(department_id),
+          financialYear:  financial_year.trim(),
+          totalRecords:   records.length,
+          successRecords: successCount,
+          failedRecords:  failedCount,
+          uploadedBy:     req.user.id,
+        },
+      });
+
+      return { successCount, failedCount };
     });
 
-    insertBatch(records);
-
-    // Create upload batch record
-    db.prepare(`
-      INSERT INTO upload_batches
-        (batch_id, filename, department_id, financial_year, total_records,
-         success_records, failed_records, uploaded_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      batchId,
-      req.file.originalname,
-      parseInt(department_id),
-      financial_year.trim(),
-      records.length,
-      successCount,
-      failedCount,
-      req.user.id
-    );
-
-    // Audit log
     logAudit(req.user.id, req.user.username, req.user.full_name, 'MASTER_UPLOAD', 'upload_batch',
       batchId, {
         filename: req.file.originalname,
@@ -132,10 +122,9 @@ const uploadMaster = (req, res, next) => {
         successRecords: successCount,
         failedRecords: failedCount,
         financialYear: financial_year,
-        departmentId: parseInt(department_id)
+        departmentId: parseInt(department_id),
       }, getIp(req), req.headers['user-agent']);
 
-    // Clean up uploaded file after processing
     fs.unlink(req.file.path, () => {});
 
     return res.status(201).json({
@@ -143,13 +132,13 @@ const uploadMaster = (req, res, next) => {
       message: `Upload complete. ${successCount} record(s) inserted, ${failedCount} failed.`,
       data: {
         batchId,
-        totalRecords: records.length,
+        totalRecords:   records.length,
         successRecords: successCount,
-        failedRecords: failedCount,
-        errors: rowErrors.length > 0 ? rowErrors.slice(0, 20) : undefined,
+        failedRecords:  failedCount,
+        errors:         rowErrors.length > 0 ? rowErrors.slice(0, 20) : undefined,
         headerMapping,
-        unmappedHeaders: unmappedHeaders.length > 0 ? unmappedHeaders : undefined
-      }
+        unmappedHeaders: unmappedHeaders.length > 0 ? unmappedHeaders : undefined,
+      },
     });
   } catch (err) {
     if (req.file) fs.unlink(req.file.path, () => {});
@@ -158,134 +147,69 @@ const uploadMaster = (req, res, next) => {
 };
 
 // ─── GET /api/master/search ───────────────────────────────────────────────────
-const searchRecords = (req, res, next) => {
+const searchRecords = async (req, res, next) => {
   try {
     const {
       voucher_number, grn_number, invoice_number, vendor_name,
       vendor_code, po_number, cost_center, description,
       start_date, end_date, financial_year, department_id, document_type,
       is_archived, is_flagged_for_review, status,
-      page = 1, limit = 20
+      page = 1, limit = 20,
     } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const conditions = [];
-    const params = [];
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const where = {};
 
-    // Department scoping:
-    // hod_viewer → locked to their own department (read-only viewer)
-    // archival_user / controller_admin / super_admin → can filter by any department
     if (req.user.role === 'hod_viewer') {
-      conditions.push('m.department_id = ?');
-      params.push(req.user.department_id);
+      where.departmentId = req.user.department_id;
     } else if (department_id) {
-      conditions.push('m.department_id = ?');
-      params.push(parseInt(department_id));
+      where.departmentId = parseInt(department_id);
     }
 
-    if (voucher_number) {
-      conditions.push('m.voucher_number LIKE ?');
-      params.push(`%${voucher_number}%`);
-    }
-    if (grn_number) {
-      conditions.push('m.grn_number LIKE ?');
-      params.push(`%${grn_number}%`);
-    }
-    if (invoice_number) {
-      conditions.push('m.invoice_number LIKE ?');
-      params.push(`%${invoice_number}%`);
-    }
-    if (vendor_name) {
-      conditions.push('m.vendor_name LIKE ?');
-      params.push(`%${vendor_name}%`);
-    }
-    if (vendor_code) {
-      conditions.push('m.vendor_code LIKE ?');
-      params.push(`%${vendor_code}%`);
-    }
-    if (po_number) {
-      conditions.push('m.po_number LIKE ?');
-      params.push(`%${po_number}%`);
-    }
-    if (cost_center) {
-      conditions.push('m.cost_center LIKE ?');
-      params.push(`%${cost_center}%`);
-    }
-    if (description) {
-      conditions.push('m.description LIKE ?');
-      params.push(`%${description}%`);
-    }
-    if (start_date) {
-      conditions.push('m.transaction_date >= ?');
-      params.push(start_date);
-    }
-    if (end_date) {
-      conditions.push('m.transaction_date <= ?');
-      params.push(end_date);
-    }
-    if (financial_year) {
-      conditions.push('m.financial_year = ?');
-      params.push(financial_year);
-    }
-    if (document_type) {
-      conditions.push('m.document_type LIKE ?');
-      params.push(`%${document_type}%`);
-    }
+    if (voucher_number)   where.voucherNumber   = { contains: voucher_number,   mode: 'insensitive' };
+    if (grn_number)       where.grnNumber       = { contains: grn_number,       mode: 'insensitive' };
+    if (invoice_number)   where.invoiceNumber   = { contains: invoice_number,   mode: 'insensitive' };
+    if (vendor_name)      where.vendorName      = { contains: vendor_name,      mode: 'insensitive' };
+    if (vendor_code)      where.vendorCode      = { contains: vendor_code,      mode: 'insensitive' };
+    if (po_number)        where.poNumber        = { contains: po_number,        mode: 'insensitive' };
+    if (cost_center)      where.costCenter      = { contains: cost_center,      mode: 'insensitive' };
+    if (description)      where.description     = { contains: description,      mode: 'insensitive' };
+    if (document_type)    where.documentType    = { contains: document_type,    mode: 'insensitive' };
+    if (financial_year)   where.financialYear   = financial_year;
+    if (start_date)       where.transactionDate = { ...where.transactionDate, gte: start_date };
+    if (end_date)         where.transactionDate = { ...where.transactionDate, lte: end_date };
+
     if (is_archived !== undefined && is_archived !== '') {
-      conditions.push('m.is_archived = ?');
-      params.push(parseInt(is_archived));
+      where.isArchived = is_archived === '1' || is_archived === 'true';
     }
     if (is_flagged_for_review !== undefined && is_flagged_for_review !== '') {
-      conditions.push('m.is_flagged_for_review = ?');
-      params.push(parseInt(is_flagged_for_review));
-    }
-    // status is a computed virtual field: pending / archived / under_review
-    if (status === 'archived') {
-      conditions.push('m.is_archived = 1');
-    } else if (status === 'under_review') {
-      conditions.push('m.is_flagged_for_review = 1 AND m.is_archived = 0');
-    } else if (status === 'pending') {
-      conditions.push('m.is_archived = 0 AND m.is_flagged_for_review = 0');
+      where.isFlaggedForReview = is_flagged_for_review === '1' || is_flagged_for_review === 'true';
     }
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    if (status === 'archived')     { where.isArchived = true; }
+    else if (status === 'under_review') { where.isFlaggedForReview = true; where.isArchived = false; }
+    else if (status === 'pending')  { where.isArchived = false; where.isFlaggedForReview = false; }
 
-    const total = db.prepare(`
-      SELECT COUNT(*) AS cnt FROM master_records m ${where}
-    `).get(...params).cnt;
+    const [total, records] = await Promise.all([
+      prisma.masterRecord.count({ where }),
+      prisma.masterRecord.findMany({
+        where,
+        include:  RECORD_INCLUDE,
+        orderBy:  { uploadedAt: 'desc' },
+        skip,
+        take:     parseInt(limit),
+      }),
+    ]);
 
-    const records = db.prepare(`
-      SELECT m.*,
-             CASE
-               WHEN m.is_archived = 1 THEN 'archived'
-               WHEN m.is_flagged_for_review = 1 THEN 'under_review'
-               ELSE 'pending'
-             END AS status,
-             d.name AS department_name, d.code AS department_code,
-             u.full_name AS uploaded_by_name
-      FROM master_records m
-      LEFT JOIN departments d ON d.id = m.department_id
-      LEFT JOIN users u ON u.id = m.uploaded_by
-      ${where}
-      ORDER BY m.uploaded_at DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, parseInt(limit), offset);
-
-    // Log search
     logAudit(req.user.id, req.user.username, req.user.full_name, 'SEARCH', 'master_records',
       null, { filters: req.query }, getIp(req), req.headers['user-agent']);
 
     return res.json({
       success: true,
       data: {
-        records,
-        pagination: {
-          total,
-          page: parseInt(page),
-          limit: parseInt(limit),
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
-      }
+        records: records.map(formatRecord),
+        pagination: { total, page: parseInt(page), limit: parseInt(limit), totalPages: Math.ceil(total / parseInt(limit)) },
+      },
     });
   } catch (err) {
     next(err);
@@ -293,55 +217,55 @@ const searchRecords = (req, res, next) => {
 };
 
 // ─── GET /api/master/batches ──────────────────────────────────────────────────
-const getBatches = (req, res, next) => {
+const getBatches = async (req, res, next) => {
   try {
     const { department_id, financial_year, page = 1, limit = 20 } = req.query;
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const conditions = [];
-    const params = [];
+    const skip = (parseInt(page) - 1) * parseInt(limit);
 
+    const where = {};
     if (req.user.role !== 'super_admin') {
-      conditions.push('b.department_id = ?');
-      params.push(req.user.department_id);
+      where.departmentId = req.user.department_id;
     } else if (department_id) {
-      conditions.push('b.department_id = ?');
-      params.push(parseInt(department_id));
+      where.departmentId = parseInt(department_id);
     }
+    if (financial_year) where.financialYear = financial_year;
 
-    if (financial_year) {
-      conditions.push('b.financial_year = ?');
-      params.push(financial_year);
-    }
-
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    const total = db.prepare(`SELECT COUNT(*) AS cnt FROM upload_batches b ${where}`).get(...params).cnt;
-
-    const batches = db.prepare(`
-      SELECT b.*,
-             d.name AS department_name,
-             u.full_name AS uploaded_by_name,
-             (SELECT COUNT(*) FROM master_records mr
-              WHERE mr.batch_id = b.batch_id AND mr.is_archived = 1) AS archived_count
-      FROM upload_batches b
-      LEFT JOIN departments d ON d.id = b.department_id
-      LEFT JOIN users u ON u.id = b.uploaded_by
-      ${where}
-      ORDER BY b.uploaded_at DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, parseInt(limit), offset);
+    const [total, batches] = await Promise.all([
+      prisma.uploadBatch.count({ where }),
+      prisma.uploadBatch.findMany({
+        where,
+        include:  {
+          department: { select: { name: true } },
+          uploader:   { select: { fullName: true } },
+          _count:     { select: { masterRecords: { where: { isArchived: true } } } },
+        },
+        orderBy:  { uploadedAt: 'desc' },
+        skip,
+        take:     parseInt(limit),
+      }),
+    ]);
 
     return res.json({
       success: true,
       data: {
-        batches,
-        pagination: {
-          total,
-          page: parseInt(page),
-          limit: parseInt(limit),
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
-      }
+        batches: batches.map(b => ({
+          id:               b.id,
+          batch_id:         b.batchId,
+          filename:         b.filename,
+          department_id:    b.departmentId,
+          department_name:  b.department?.name ?? null,
+          financial_year:   b.financialYear,
+          total_records:    b.totalRecords,
+          success_records:  b.successRecords,
+          failed_records:   b.failedRecords,
+          is_locked:        b.isLocked,
+          uploaded_by:      b.uploadedBy,
+          uploaded_by_name: b.uploader?.fullName ?? null,
+          uploaded_at:      b.uploadedAt,
+          archived_count:   b._count.masterRecords,
+        })),
+        pagination: { total, page: parseInt(page), limit: parseInt(limit), totalPages: Math.ceil(total / parseInt(limit)) },
+      },
     });
   } catch (err) {
     next(err);
@@ -349,33 +273,29 @@ const getBatches = (req, res, next) => {
 };
 
 // ─── DELETE /api/master/batch/:batchId ────────────────────────────────────────
-const deleteBatch = (req, res, next) => {
+const deleteBatch = async (req, res, next) => {
   try {
     const { batchId } = req.params;
 
-    const batch = db.prepare('SELECT * FROM upload_batches WHERE batch_id = ?').get(batchId);
+    const batch = await prisma.uploadBatch.findUnique({ where: { batchId } });
     if (!batch) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }
 
-    // Check that no records in this batch have been archived
-    const archivedCount = db.prepare(
-      'SELECT COUNT(*) AS cnt FROM master_records WHERE batch_id = ? AND is_archived = 1'
-    ).get(batchId).cnt;
-
+    const archivedCount = await prisma.masterRecord.count({
+      where: { batchId, isArchived: true },
+    });
     if (archivedCount > 0) {
       return res.status(409).json({
         success: false,
-        message: `Cannot delete batch: ${archivedCount} record(s) in this batch have already been archived.`
+        message: `Cannot delete batch: ${archivedCount} record(s) in this batch have already been archived.`,
       });
     }
 
-    // Delete records then the batch
-    const deleteTx = db.transaction(() => {
-      db.prepare('DELETE FROM master_records WHERE batch_id = ?').run(batchId);
-      db.prepare('DELETE FROM upload_batches WHERE batch_id = ?').run(batchId);
-    });
-    deleteTx();
+    await prisma.$transaction([
+      prisma.masterRecord.deleteMany({ where: { batchId } }),
+      prisma.uploadBatch.delete({ where: { batchId } }),
+    ]);
 
     logAudit(req.user.id, req.user.username, req.user.full_name, 'BATCH_DELETE', 'upload_batch',
       batchId, { filename: batch.filename }, getIp(req), req.headers['user-agent']);
@@ -387,70 +307,53 @@ const deleteBatch = (req, res, next) => {
 };
 
 // ─── GET /api/master/:id ──────────────────────────────────────────────────────
-const getRecord = (req, res, next) => {
+const getRecord = async (req, res, next) => {
   try {
-    const record = db.prepare(`
-      SELECT m.*,
-             CASE
-               WHEN m.is_archived = 1 THEN 'archived'
-               WHEN m.is_flagged_for_review = 1 THEN 'under_review'
-               ELSE 'pending'
-             END AS status,
-             d.name AS department_name, d.code AS department_code,
-             u.full_name AS uploaded_by_name
-      FROM master_records m
-      LEFT JOIN departments d ON d.id = m.department_id
-      LEFT JOIN users u ON u.id = m.uploaded_by
-      WHERE m.id = ?
-    `).get(parseInt(req.params.id));
+    const record = await prisma.masterRecord.findUnique({
+      where:   { id: parseInt(req.params.id) },
+      include: RECORD_INCLUDE,
+    });
 
     if (!record) {
       return res.status(404).json({ success: false, message: 'Record not found.' });
     }
-
-    if (!canAccessDepartment(req.user, record.department_id)) {
+    if (!canAccessDepartment(req.user, record.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this record.' });
     }
 
-    return res.json({ success: true, data: { record } });
+    return res.json({ success: true, data: { record: formatRecord(record) } });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── PUT /api/master/batches/:batchId/lock ────────────────────────────────────
-const lockBatch = (req, res, next) => {
+const lockBatch = async (req, res, next) => {
   try {
     const { batchId } = req.params;
 
-    const batch = db.prepare(
-      'SELECT * FROM upload_batches WHERE batch_id = ?'
-    ).get(batchId);
+    const batch = await prisma.uploadBatch.findUnique({ where: { batchId } });
     if (!batch) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }
-
-    if (!canAccessDepartment(req.user, batch.department_id)) {
+    if (!canAccessDepartment(req.user, batch.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this batch.' });
     }
-
-    if (batch.is_locked === 1) {
+    if (batch.isLocked) {
       return res.status(409).json({ success: false, message: 'Batch is already locked.' });
     }
 
-    // All records must be archived before locking
-    const pendingCount = db.prepare(
-      'SELECT COUNT(*) AS cnt FROM master_records WHERE batch_id = ? AND is_archived = 0'
-    ).get(batchId).cnt;
-
+    const pendingCount = await prisma.masterRecord.count({
+      where: { batchId, isArchived: false },
+    });
     if (pendingCount > 0) {
       return res.status(409).json({
         success: false,
-        message: `Cannot lock batch: ${pendingCount} record(s) are not yet archived.`
+        message: `Cannot lock batch: ${pendingCount} record(s) are not yet archived.`,
       });
     }
 
-    db.prepare('UPDATE upload_batches SET is_locked = 1 WHERE batch_id = ?').run(batchId);
+    await prisma.uploadBatch.update({ where: { batchId }, data: { isLocked: true } });
 
     logAudit(req.user.id, req.user.username, req.user.full_name, 'BATCH_LOCK', 'upload_batch',
       batchId, { filename: batch.filename }, getIp(req), req.headers['user-agent']);
@@ -462,13 +365,11 @@ const lockBatch = (req, res, next) => {
 };
 
 // ─── POST /api/master/inspect-headers ────────────────────────────────────────
-// Upload an Excel file and get back a header→field mapping WITHOUT saving data
 const inspectHeaders = (req, res, next) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file uploaded.' });
     }
-
     let parseResult;
     try {
       parseResult = parseExcelFile(req.file.path);
@@ -476,19 +377,11 @@ const inspectHeaders = (req, res, next) => {
       fs.unlink(req.file.path, () => {});
       return res.status(422).json({ success: false, message: `Failed to parse Excel file: ${parseErr.message}` });
     }
-
     fs.unlink(req.file.path, () => {});
-
     const { records, headerMapping, unmappedHeaders } = parseResult;
-
     return res.json({
       success: true,
-      data: {
-        totalRows: records.length,
-        headerMapping,        // { "Column Header": "mapped_field" | null }
-        unmappedHeaders,      // headers with no mapping
-        sampleRow: records[0] || null
-      }
+      data: { totalRows: records.length, headerMapping, unmappedHeaders, sampleRow: records[0] || null },
     });
   } catch (err) {
     if (req.file) fs.unlink(req.file.path, () => {});
@@ -497,73 +390,88 @@ const inspectHeaders = (req, res, next) => {
 };
 
 // ─── GET /api/master/batch/:batchId/records ───────────────────────────────────
-// List all master records in a batch (super_admin only, for individual deletion UI)
-const getBatchRecords = (req, res, next) => {
+const getBatchRecords = async (req, res, next) => {
   try {
     const { batchId } = req.params;
 
-    const batch = db.prepare('SELECT * FROM upload_batches WHERE batch_id = ?').get(batchId);
+    const batch = await prisma.uploadBatch.findUnique({ where: { batchId } });
     if (!batch) {
       return res.status(404).json({ success: false, message: 'Batch not found.' });
     }
-
-    if (!canAccessDepartment(req.user, batch.department_id)) {
+    if (!canAccessDepartment(req.user, batch.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this batch.' });
     }
 
-    const records = db.prepare(`
-      SELECT m.id, m.voucher_number, m.invoice_number, m.vendor_name,
-             m.grn_number, m.amount, m.transaction_date, m.is_archived,
-             m.is_flagged_for_review,
-             CASE
-               WHEN m.is_archived = 1 THEN 'archived'
-               WHEN m.is_flagged_for_review = 1 THEN 'under_review'
-               ELSE 'pending'
-             END AS status
-      FROM master_records m
-      WHERE m.batch_id = ?
-      ORDER BY m.id ASC
-    `).all(batchId);
+    const records = await prisma.masterRecord.findMany({
+      where:   { batchId },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true, voucherNumber: true, invoiceNumber: true, vendorName: true,
+        grnNumber: true, amount: true, transactionDate: true,
+        isArchived: true, isFlaggedForReview: true,
+      },
+    });
 
-    return res.json({ success: true, data: { records, batch } });
+    return res.json({
+      success: true,
+      data: {
+        records: records.map(r => ({
+          id:                    r.id,
+          voucher_number:        r.voucherNumber,
+          invoice_number:        r.invoiceNumber,
+          vendor_name:           r.vendorName,
+          grn_number:            r.grnNumber,
+          amount:                r.amount,
+          transaction_date:      r.transactionDate,
+          is_archived:           r.isArchived,
+          is_flagged_for_review: r.isFlaggedForReview,
+          status: r.isArchived ? 'archived' : r.isFlaggedForReview ? 'under_review' : 'pending',
+        })),
+        batch: {
+          id:              batch.id,
+          batch_id:        batch.batchId,
+          filename:        batch.filename,
+          department_id:   batch.departmentId,
+          financial_year:  batch.financialYear,
+          total_records:   batch.totalRecords,
+          success_records: batch.successRecords,
+          failed_records:  batch.failedRecords,
+          is_locked:       batch.isLocked,
+          uploaded_at:     batch.uploadedAt,
+        },
+      },
+    });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── DELETE /api/master/:id ───────────────────────────────────────────────────
-// Delete a single master record (super_admin only)
-// Archive log entries are retained as immutable audit trail
-const deleteRecord = (req, res, next) => {
+const deleteRecord = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const record = db.prepare('SELECT * FROM master_records WHERE id = ?').get(parseInt(id));
+    const record = await prisma.masterRecord.findUnique({ where: { id: parseInt(id) } });
     if (!record) {
       return res.status(404).json({ success: false, message: 'Record not found.' });
     }
 
-    const deleteTx = db.transaction(() => {
-      // Remove review flags linked to this record
-      db.prepare('DELETE FROM review_flags WHERE master_record_id = ?').run(record.id);
-      // Delete the master record (archive_log kept as audit trail)
-      db.prepare('DELETE FROM master_records WHERE id = ?').run(record.id);
-      // If batch is now empty, delete the batch too
-      const remaining = db.prepare(
-        'SELECT COUNT(*) AS cnt FROM master_records WHERE batch_id = ?'
-      ).get(record.batch_id).cnt;
+    await prisma.$transaction(async (tx) => {
+      await tx.reviewFlag.deleteMany({ where: { masterRecordId: record.id } });
+      await tx.masterRecord.delete({ where: { id: record.id } });
+
+      // Clean up empty batch
+      const remaining = await tx.masterRecord.count({ where: { batchId: record.batchId } });
       if (remaining === 0) {
-        db.prepare('DELETE FROM upload_batches WHERE batch_id = ?').run(record.batch_id);
+        await tx.uploadBatch.deleteMany({ where: { batchId: record.batchId } });
       }
     });
 
-    deleteTx();
-
     logAudit(req.user.id, req.user.username, req.user.full_name, 'RECORD_DELETE', 'master_record',
       String(record.id), {
-        voucherNumber: record.voucher_number,
-        batchId: record.batch_id,
-        wasArchived: record.is_archived === 1
+        voucherNumber: record.voucherNumber,
+        batchId:       record.batchId,
+        wasArchived:   record.isArchived,
       }, getIp(req), req.headers['user-agent']);
 
     return res.json({ success: true, message: 'Record deleted successfully.' });
@@ -572,4 +480,7 @@ const deleteRecord = (req, res, next) => {
   }
 };
 
-module.exports = { uploadMaster, searchRecords, getBatches, deleteBatch, getRecord, lockBatch, inspectHeaders, getBatchRecords, deleteRecord };
+module.exports = {
+  uploadMaster, searchRecords, getBatches, deleteBatch,
+  getRecord, lockBatch, inspectHeaders, getBatchRecords, deleteRecord,
+};

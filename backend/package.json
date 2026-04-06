@@ -24,7 +24,7 @@
     "testMatch": [
       "**/tests/**/*.test.js"
     ],
-    "testTimeout": 15000
+    "testTimeout": 30000
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

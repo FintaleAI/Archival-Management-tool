@@ -28,7 +28,6 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 const logger = require('./src/utils/logger');
 
-const { initializeDatabase } = require('./src/config/database');
 const authRoutes = require('./src/routes/auth');
 const userRoutes = require('./src/routes/users');
 const departmentRoutes = require('./src/routes/departments');
@@ -43,10 +42,6 @@ const errorHandler = require('./src/middleware/errorHandler');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-
-// ─── Initialize Database ────────────────────────────────────────────────────
-// Creates all tables and seeds default data on first run
-initializeDatabase();
 
 // ─── HTTPS Redirect (production only) ─────────────��──────────────────────────
 // Trust the reverse proxy (e.g. nginx, Heroku) and redirect HTTP → HTTPS

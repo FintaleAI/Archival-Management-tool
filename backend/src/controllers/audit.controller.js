@@ -1,68 +1,68 @@
-const { db } = require('../config/database');
+const { Prisma } = require('@prisma/client');
+const prisma = require('../config/prisma');
 
 // ─── GET /api/audit ────────────────────────────────────────────────────────────
-const getAuditLogs = (req, res, next) => {
+const getAuditLogs = async (req, res, next) => {
   try {
     const {
       user_id, action, entity_type, entity_id,
       start_date, end_date, search,
-      page = 1, limit = 50
+      page = 1, limit = 50,
     } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const conditions = [];
-    const params = [];
+    const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    if (user_id) {
-      conditions.push('al.user_id = ?');
-      params.push(parseInt(user_id));
-    }
-    if (action) {
-      conditions.push('al.action LIKE ?');
-      params.push(`%${action}%`);
-    }
-    if (entity_type) {
-      conditions.push('al.entity_type = ?');
-      params.push(entity_type);
-    }
-    if (entity_id) {
-      conditions.push('al.entity_id = ?');
-      params.push(String(entity_id));
-    }
-    if (start_date) {
-      conditions.push("date(al.created_at) >= ?");
-      params.push(start_date);
-    }
-    if (end_date) {
-      conditions.push("date(al.created_at) <= ?");
-      params.push(end_date);
-    }
+    // Build Prisma where
+    const where = {};
+    if (user_id)     where.userId     = parseInt(user_id);
+    if (entity_type) where.entityType = entity_type;
+    if (entity_id)   where.entityId   = String(entity_id);
+    if (action)      where.action     = { contains: action, mode: 'insensitive' };
     if (search) {
-      conditions.push('(al.username LIKE ? OR al.full_name LIKE ? OR al.action LIKE ? OR al.details LIKE ?)');
-      const s = `%${search}%`;
-      params.push(s, s, s, s);
+      where.OR = [
+        { username: { contains: search, mode: 'insensitive' } },
+        { fullName: { contains: search, mode: 'insensitive' } },
+        { action:   { contains: search, mode: 'insensitive' } },
+        { details:  { contains: search, mode: 'insensitive' } },
+      ];
     }
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    // Date filters on the DateTime createdAt column
+    if (start_date || end_date) {
+      where.createdAt = {};
+      if (start_date) where.createdAt.gte = new Date(`${start_date}T00:00:00.000Z`);
+      if (end_date)   where.createdAt.lte = new Date(`${end_date}T23:59:59.999Z`);
+    }
 
-    const total = db.prepare(`SELECT COUNT(*) AS cnt FROM audit_log al ${where}`).get(...params).cnt;
+    const [total, logs] = await Promise.all([
+      prisma.auditLog.count({ where }),
+      prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take:    parseInt(limit),
+        select: {
+          id: true, userId: true, username: true, fullName: true,
+          action: true, entityType: true, entityId: true,
+          details: true, ipAddress: true, userAgent: true, createdAt: true,
+        },
+      }),
+    ]);
 
-    const logs = db.prepare(`
-      SELECT al.id, al.user_id, al.username, al.full_name,
-             al.action, al.entity_type, al.entity_id,
-             al.details, al.ip_address, al.user_agent, al.created_at
-      FROM audit_log al
-      ${where}
-      ORDER BY al.created_at DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, parseInt(limit), offset);
-
-    // Parse JSON details for readability
     const logsFormatted = logs.map(log => ({
-      ...log,
+      id:          log.id,
+      user_id:     log.userId,
+      username:    log.username,
+      full_name:   log.fullName,
+      action:      log.action,
+      entity_type: log.entityType,
+      entity_id:   log.entityId,
+      ip_address:  log.ipAddress,
+      user_agent:  log.userAgent,
+      created_at:  log.createdAt,
       details: (() => {
         try { return log.details ? JSON.parse(log.details) : null; } catch { return log.details; }
-      })()
+      })(),
     }));
 
     return res.json({
@@ -71,11 +71,11 @@ const getAuditLogs = (req, res, next) => {
         logs: logsFormatted,
         pagination: {
           total,
-          page: parseInt(page),
-          limit: parseInt(limit),
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
-      }
+          page:       parseInt(page),
+          limit:      parseInt(limit),
+          totalPages: Math.ceil(total / parseInt(limit)),
+        },
+      },
     });
   } catch (err) {
     next(err);
@@ -83,23 +83,21 @@ const getAuditLogs = (req, res, next) => {
 };
 
 // ─── GET /api/audit/actions ────────────────────────────────────────────────────
-// Returns distinct action types for filter dropdowns
-const getAuditActions = (req, res, next) => {
+const getAuditActions = async (req, res, next) => {
   try {
-    const actions = db.prepare(`
+    const rows = await prisma.$queryRaw`
       SELECT DISTINCT action FROM audit_log ORDER BY action ASC
-    `).all().map(r => r.action);
-
-    return res.json({ success: true, data: { actions } });
+    `;
+    return res.json({ success: true, data: { actions: rows.map(r => r.action) } });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── GET /api/audit/:id ────────────────────────────────────────────────────────
-const getAuditLogEntry = (req, res, next) => {
+const getAuditLogEntry = async (req, res, next) => {
   try {
-    const log = db.prepare('SELECT * FROM audit_log WHERE id = ?').get(parseInt(req.params.id));
+    const log = await prisma.auditLog.findUnique({ where: { id: parseInt(req.params.id) } });
     if (!log) {
       return res.status(404).json({ success: false, message: 'Audit log entry not found.' });
     }
@@ -107,7 +105,24 @@ const getAuditLogEntry = (req, res, next) => {
     let details = log.details;
     try { details = JSON.parse(log.details); } catch { /* keep as string */ }
 
-    return res.json({ success: true, data: { log: { ...log, details } } });
+    return res.json({
+      success: true,
+      data: {
+        log: {
+          id:          log.id,
+          user_id:     log.userId,
+          username:    log.username,
+          full_name:   log.fullName,
+          action:      log.action,
+          entity_type: log.entityType,
+          entity_id:   log.entityId,
+          ip_address:  log.ipAddress,
+          user_agent:  log.userAgent,
+          created_at:  log.createdAt,
+          details,
+        },
+      },
+    });
   } catch (err) {
     next(err);
   }

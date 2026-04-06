@@ -1,16 +1,15 @@
-const { db, logAudit } = require('../config/database');
+const prisma = require('../config/prisma');
+const { logAudit, formatArchiveLog } = require('../utils/dbUtils');
 
 function getIp(req) {
   return req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || 'unknown';
 }
 
 function canAccessDepartment(user, departmentId) {
-  // super_admin, controller_admin, and archival_user can work across any department
   if (['super_admin', 'controller_admin', 'archival_user'].includes(user.role)) return true;
   return user.department_id === parseInt(departmentId);
 }
 
-// Get current date and time strings
 function getNow() {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -19,107 +18,85 @@ function getNow() {
   return { date, time };
 }
 
+const LOG_INCLUDE = { department: { select: { name: true } } };
+
 // ─── POST /api/archive/submit ─────────────────────────────────────────────────
-const submitArchive = (req, res, next) => {
+const submitArchive = async (req, res, next) => {
   try {
     const { master_record_id, remarks, archival_room_number, file_number, store_rack_details } = req.body;
 
     if (!master_record_id) {
       return res.status(400).json({ success: false, message: 'master_record_id is required.' });
     }
-    // Fetch the master record
-    const record = db.prepare(`
-      SELECT m.*, d.name AS department_name
-      FROM master_records m
-      LEFT JOIN departments d ON d.id = m.department_id
-      WHERE m.id = ?
-    `).get(parseInt(master_record_id));
+
+    const record = await prisma.masterRecord.findUnique({
+      where:   { id: parseInt(master_record_id) },
+      include: { department: { select: { name: true } } },
+    });
 
     if (!record) {
       return res.status(404).json({ success: false, message: 'Master record not found.' });
     }
-
-    // Department scope check
-    if (!canAccessDepartment(req.user, record.department_id)) {
+    if (!canAccessDepartment(req.user, record.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this record.' });
     }
-
-    // Check if already archived
-    if (record.is_archived === 1) {
+    if (record.isArchived) {
       return res.status(409).json({ success: false, message: 'Record already archived.' });
     }
 
     const { date: archiveDate, time: archiveTime } = getNow();
 
-    // Execute as a transaction
-    const archiveTx = db.transaction(() => {
-      // Mark master record as archived
-      db.prepare(`
-        UPDATE master_records SET is_archived = 1 WHERE id = ?
-      `).run(record.id);
+    const archiveEntry = await prisma.$transaction(async (tx) => {
+      await tx.masterRecord.update({
+        where: { id: record.id },
+        data:  { isArchived: true },
+      });
 
-      // Insert into archive_log
-      const insertResult = db.prepare(`
-        INSERT INTO archive_log
-          (master_record_id, department_id, financial_year, voucher_number, grn_number,
-           invoice_number, invoice_date, vendor_name, vendor_code, po_number,
-           amount, transaction_date, description,
-           document_type, cost_center, gl_account,
-           remarks, archival_room_number, file_number, store_rack_details,
-           archived_by, archived_by_name, archive_date, archive_time)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        record.id,
-        record.department_id,
-        record.financial_year,
-        record.voucher_number,
-        record.grn_number,
-        record.invoice_number,
-        record.invoice_date || null,
-        record.vendor_name,
-        record.vendor_code || null,
-        record.po_number || null,
-        record.amount,
-        record.transaction_date,
-        record.description,
-        record.document_type,
-        record.cost_center,
-        record.gl_account,
-        String(remarks || '').trim(),  // always a string, never null (handles NOT NULL constraint)
-        archival_room_number?.trim() || null,
-        file_number?.trim() || null,
-        store_rack_details?.trim() || null,
-        req.user.id,
-        req.user.full_name,
-        archiveDate,
-        archiveTime
-      );
+      const entry = await tx.archiveLog.create({
+        data: {
+          masterRecordId:    record.id,
+          departmentId:      record.departmentId,
+          financialYear:     record.financialYear,
+          voucherNumber:     record.voucherNumber,
+          grnNumber:         record.grnNumber,
+          invoiceNumber:     record.invoiceNumber,
+          invoiceDate:       record.invoiceDate,
+          vendorName:        record.vendorName,
+          vendorCode:        record.vendorCode,
+          poNumber:          record.poNumber,
+          amount:            record.amount,
+          transactionDate:   record.transactionDate,
+          description:       record.description,
+          documentType:      record.documentType,
+          costCenter:        record.costCenter,
+          glAccount:         record.glAccount,
+          remarks:           String(remarks || '').trim(),
+          archivalRoomNumber: archival_room_number?.trim() || null,
+          fileNumber:        file_number?.trim() || null,
+          storeRackDetails:  store_rack_details?.trim() || null,
+          archivedBy:        req.user.id,
+          archivedByName:    req.user.full_name,
+          archiveDate,
+          archiveTime,
+        },
+        include: LOG_INCLUDE,
+      });
 
-      return insertResult.lastInsertRowid;
+      return entry;
     });
 
-    const archiveLogId = archiveTx();
-
-    // Fetch the created archive_log entry
-    const archiveEntry = db.prepare(`
-      SELECT al.*, d.name AS department_name
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      WHERE al.id = ?
-    `).get(archiveLogId);
-
     logAudit(req.user.id, req.user.username, req.user.full_name, 'ARCHIVE_SUBMIT', 'archive_log',
-      String(archiveLogId), {
-        recordId: record.id,
-        voucherNumber: record.voucher_number,
-        financialYear: record.financial_year,
-        departmentId: record.department_id
+      String(archiveEntry.id), {
+        recordId:      record.id,
+        voucherNumber: record.voucherNumber,
+        financialYear: record.financialYear,
+        departmentId:  record.departmentId,
       }, getIp(req), req.headers['user-agent']);
 
     return res.status(201).json({
       success: true,
       message: 'Record archived successfully.',
-      data: { archive: archiveEntry }
+      data:    { archive: formatArchiveLog(archiveEntry) },
     });
   } catch (err) {
     next(err);
@@ -127,83 +104,47 @@ const submitArchive = (req, res, next) => {
 };
 
 // ─── GET /api/archive/log ─────────────────────────────────────────────────────
-const getArchiveLog = (req, res, next) => {
+const getArchiveLog = async (req, res, next) => {
   try {
     const {
       department_id, financial_year, start_date, end_date,
       voucher_number, archived_by, vendor_name,
-      page = 1, limit = 20
+      page = 1, limit = 20,
     } = req.query;
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const conditions = [];
-    const params = [];
+    const skip  = (parseInt(page) - 1) * parseInt(limit);
+    const where = {};
 
-    // Department scoping:
-    // hod_viewer → always locked to own department
-    // archival_user / controller_admin / super_admin → can filter by any department
     if (req.user.role === 'hod_viewer') {
-      conditions.push('al.department_id = ?');
-      params.push(req.user.department_id);
+      where.departmentId = req.user.department_id;
     } else if (department_id) {
-      conditions.push('al.department_id = ?');
-      params.push(parseInt(department_id));
+      where.departmentId = parseInt(department_id);
     }
 
-    if (financial_year) {
-      conditions.push('al.financial_year = ?');
-      params.push(financial_year);
-    }
-    if (start_date) {
-      conditions.push('al.archive_date >= ?');
-      params.push(start_date);
-    }
-    if (end_date) {
-      conditions.push('al.archive_date <= ?');
-      params.push(end_date);
-    }
-    if (voucher_number) {
-      conditions.push('al.voucher_number LIKE ?');
-      params.push(`%${voucher_number}%`);
-    }
-    if (vendor_name) {
-      conditions.push('al.vendor_name LIKE ?');
-      params.push(`%${vendor_name}%`);
-    }
-    if (archived_by) {
-      conditions.push('al.archived_by = ?');
-      params.push(parseInt(archived_by));
-    }
+    if (financial_year) where.financialYear = financial_year;
+    if (start_date)     where.archiveDate   = { ...where.archiveDate, gte: start_date };
+    if (end_date)       where.archiveDate   = { ...where.archiveDate, lte: end_date };
+    if (voucher_number) where.voucherNumber = { contains: voucher_number, mode: 'insensitive' };
+    if (vendor_name)    where.vendorName    = { contains: vendor_name,    mode: 'insensitive' };
+    if (archived_by)    where.archivedBy    = parseInt(archived_by);
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    const total = db.prepare(`
-      SELECT COUNT(*) AS cnt FROM archive_log al ${where}
-    `).get(...params).cnt;
-
-    const entries = db.prepare(`
-      SELECT al.*,
-             d.name AS department_name, d.code AS department_code,
-             u.username AS archived_by_username
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      LEFT JOIN users u ON u.id = al.archived_by
-      ${where}
-      ORDER BY al.archived_at DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, parseInt(limit), offset);
+    const [total, entries] = await Promise.all([
+      prisma.archiveLog.count({ where }),
+      prisma.archiveLog.findMany({
+        where,
+        include:  LOG_INCLUDE,
+        orderBy:  [{ archiveDate: 'desc' }, { archiveTime: 'desc' }],
+        skip,
+        take:     parseInt(limit),
+      }),
+    ]);
 
     return res.json({
       success: true,
       data: {
-        entries,
-        pagination: {
-          total,
-          page: parseInt(page),
-          limit: parseInt(limit),
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
-      }
+        entries: entries.map(formatArchiveLog),
+        pagination: { total, page: parseInt(page), limit: parseInt(limit), totalPages: Math.ceil(total / parseInt(limit)) },
+      },
     });
   } catch (err) {
     next(err);
@@ -211,34 +152,28 @@ const getArchiveLog = (req, res, next) => {
 };
 
 // ─── GET /api/archive/log/:id ─────────────────────────────────────────────────
-const getArchiveLogEntry = (req, res, next) => {
+const getArchiveLogEntry = async (req, res, next) => {
   try {
-    const entry = db.prepare(`
-      SELECT al.*,
-             d.name AS department_name, d.code AS department_code,
-             u.username AS archived_by_username, u.email AS archived_by_email
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      LEFT JOIN users u ON u.id = al.archived_by
-      WHERE al.id = ?
-    `).get(parseInt(req.params.id));
+    const entry = await prisma.archiveLog.findUnique({
+      where:   { id: parseInt(req.params.id) },
+      include: LOG_INCLUDE,
+    });
 
     if (!entry) {
       return res.status(404).json({ success: false, message: 'Archive log entry not found.' });
     }
-
-    if (!canAccessDepartment(req.user, entry.department_id)) {
+    if (!canAccessDepartment(req.user, entry.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this record.' });
     }
 
-    return res.json({ success: true, data: { entry } });
+    return res.json({ success: true, data: { entry: formatArchiveLog(entry) } });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── POST /api/archive/flag-review ───────────────────────────────────────────
-const flagForReview = (req, res, next) => {
+const flagForReview = async (req, res, next) => {
   try {
     const { master_record_id, remarks } = req.body;
 
@@ -246,59 +181,54 @@ const flagForReview = (req, res, next) => {
       return res.status(400).json({ success: false, message: 'master_record_id is required.' });
     }
 
-    const record = db.prepare(`
-      SELECT m.*, d.name AS department_name
-      FROM master_records m
-      LEFT JOIN departments d ON d.id = m.department_id
-      WHERE m.id = ?
-    `).get(parseInt(master_record_id));
+    const record = await prisma.masterRecord.findUnique({
+      where: { id: parseInt(master_record_id) },
+    });
 
     if (!record) {
       return res.status(404).json({ success: false, message: 'Master record not found.' });
     }
-
-    if (!canAccessDepartment(req.user, record.department_id)) {
+    if (!canAccessDepartment(req.user, record.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this record.' });
     }
-
-    if (record.is_archived === 1) {
+    if (record.isArchived) {
       return res.status(409).json({ success: false, message: 'Cannot flag an already archived record.' });
     }
 
-    const flagTx = db.transaction(() => {
-      // Insert review flag
-      const insertResult = db.prepare(`
-        INSERT INTO review_flags (master_record_id, marked_by, marked_by_name, remarks, resolved)
-        VALUES (?, ?, ?, ?, 0)
-      `).run(
-        record.id,
-        req.user.id,
-        req.user.full_name,
-        remarks ? String(remarks).trim() : null
-      );
-
-      // Update master record
-      db.prepare(`
-        UPDATE master_records SET is_flagged_for_review = 1 WHERE id = ?
-      `).run(record.id);
-
-      return insertResult.lastInsertRowid;
+    const flag = await prisma.$transaction(async (tx) => {
+      const f = await tx.reviewFlag.create({
+        data: {
+          masterRecordId: record.id,
+          markedBy:       req.user.id,
+          markedByName:   req.user.full_name,
+          remarks:        remarks ? String(remarks).trim() : null,
+        },
+      });
+      await tx.masterRecord.update({
+        where: { id: record.id },
+        data:  { isFlaggedForReview: true },
+      });
+      return f;
     });
 
-    const flagId = flagTx();
-
-    const flag = db.prepare('SELECT * FROM review_flags WHERE id = ?').get(flagId);
-
     logAudit(req.user.id, req.user.username, req.user.full_name, 'FLAG_REVIEW', 'review_flag',
-      String(flagId), {
-        recordId: record.id,
-        voucherNumber: record.voucher_number
-      }, getIp(req), req.headers['user-agent']);
+      String(flag.id), { recordId: record.id, voucherNumber: record.voucherNumber },
+      getIp(req), req.headers['user-agent']);
 
     return res.status(201).json({
       success: true,
       message: 'Record flagged for review.',
-      data: { flag }
+      data: {
+        flag: {
+          id:               flag.id,
+          master_record_id: flag.masterRecordId,
+          marked_by:        flag.markedBy,
+          marked_by_name:   flag.markedByName,
+          remarks:          flag.remarks,
+          resolved:         flag.resolved,
+          marked_at:        flag.markedAt,
+        },
+      },
     });
   } catch (err) {
     next(err);
@@ -306,61 +236,60 @@ const flagForReview = (req, res, next) => {
 };
 
 // ─── GET /api/archive/review-flags ────────────────────────────────────────────
-const getReviewFlags = (req, res, next) => {
+const getReviewFlags = async (req, res, next) => {
   try {
     const { department_id, resolved, page = 1, limit = 20 } = req.query;
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const conditions = [];
-    const params = [];
+    const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    // Non-super-admin sees only their department
+    const where = {};
     if (req.user.role !== 'super_admin') {
-      conditions.push('m.department_id = ?');
-      params.push(req.user.department_id);
+      where.masterRecord = { departmentId: req.user.department_id };
     } else if (department_id) {
-      conditions.push('m.department_id = ?');
-      params.push(parseInt(department_id));
+      where.masterRecord = { departmentId: parseInt(department_id) };
     }
-
     if (resolved !== undefined && resolved !== '') {
-      conditions.push('rf.resolved = ?');
-      params.push(parseInt(resolved));
+      where.resolved = resolved === '1' || resolved === 'true';
     }
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    const total = db.prepare(`
-      SELECT COUNT(*) AS cnt
-      FROM review_flags rf
-      JOIN master_records m ON m.id = rf.master_record_id
-      ${where}
-    `).get(...params).cnt;
-
-    const flags = db.prepare(`
-      SELECT rf.*,
-             m.voucher_number, m.grn_number, m.invoice_number,
-             m.vendor_name, m.amount, m.transaction_date, m.financial_year,
-             m.department_id, m.is_archived,
-             d.name AS department_name
-      FROM review_flags rf
-      JOIN master_records m ON m.id = rf.master_record_id
-      LEFT JOIN departments d ON d.id = m.department_id
-      ${where}
-      ORDER BY rf.marked_at DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, parseInt(limit), offset);
+    const [total, flags] = await Promise.all([
+      prisma.reviewFlag.count({ where }),
+      prisma.reviewFlag.findMany({
+        where,
+        include: {
+          masterRecord: {
+            include: { department: { select: { name: true } } },
+          },
+        },
+        orderBy: { markedAt: 'desc' },
+        skip,
+        take:    parseInt(limit),
+      }),
+    ]);
 
     return res.json({
       success: true,
       data: {
-        flags,
-        pagination: {
-          total,
-          page: parseInt(page),
-          limit: parseInt(limit),
-          totalPages: Math.ceil(total / parseInt(limit))
-        }
-      }
+        flags: flags.map(f => ({
+          id:               f.id,
+          master_record_id: f.masterRecordId,
+          marked_by:        f.markedBy,
+          marked_by_name:   f.markedByName,
+          remarks:          f.remarks,
+          resolved:         f.resolved,
+          marked_at:        f.markedAt,
+          voucher_number:   f.masterRecord.voucherNumber,
+          grn_number:       f.masterRecord.grnNumber,
+          invoice_number:   f.masterRecord.invoiceNumber,
+          vendor_name:      f.masterRecord.vendorName,
+          amount:           f.masterRecord.amount,
+          transaction_date: f.masterRecord.transactionDate,
+          financial_year:   f.masterRecord.financialYear,
+          department_id:    f.masterRecord.departmentId,
+          department_name:  f.masterRecord.department?.name ?? null,
+          is_archived:      f.masterRecord.isArchived,
+        })),
+        pagination: { total, page: parseInt(page), limit: parseInt(limit), totalPages: Math.ceil(total / parseInt(limit)) },
+      },
     });
   } catch (err) {
     next(err);
@@ -368,153 +297,151 @@ const getReviewFlags = (req, res, next) => {
 };
 
 // ─── PUT /api/archive/review-flags/:id/resolve ────────────────────────────────
-const resolveReviewFlag = (req, res, next) => {
+const resolveReviewFlag = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const flag = db.prepare(`
-      SELECT rf.*, m.department_id
-      FROM review_flags rf
-      JOIN master_records m ON m.id = rf.master_record_id
-      WHERE rf.id = ?
-    `).get(parseInt(id));
+    const flag = await prisma.reviewFlag.findUnique({
+      where:   { id: parseInt(id) },
+      include: { masterRecord: { select: { departmentId: true } } },
+    });
 
     if (!flag) {
       return res.status(404).json({ success: false, message: 'Review flag not found.' });
     }
-
-    if (!canAccessDepartment(req.user, flag.department_id)) {
+    if (!canAccessDepartment(req.user, flag.masterRecord.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied.' });
     }
-
-    if (flag.resolved === 1) {
+    if (flag.resolved) {
       return res.status(409).json({ success: false, message: 'Review flag is already resolved.' });
     }
 
-    db.transaction(() => {
-      db.prepare('UPDATE review_flags SET resolved = 1 WHERE id = ?').run(parseInt(id));
-      // Only clear the flag on master record if no other unresolved flags exist
-      const unresolvedCount = db.prepare(`
-        SELECT COUNT(*) AS cnt FROM review_flags
-        WHERE master_record_id = ? AND resolved = 0 AND id != ?
-      `).get(flag.master_record_id, parseInt(id)).cnt;
+    const updated = await prisma.$transaction(async (tx) => {
+      const f = await tx.reviewFlag.update({
+        where: { id: parseInt(id) },
+        data:  { resolved: true },
+      });
 
+      // Clear the flag on master record only when no other unresolved flags remain
+      const unresolvedCount = await tx.reviewFlag.count({
+        where: { masterRecordId: flag.masterRecordId, resolved: false, id: { not: parseInt(id) } },
+      });
       if (unresolvedCount === 0) {
-        db.prepare('UPDATE master_records SET is_flagged_for_review = 0 WHERE id = ?')
-          .run(flag.master_record_id);
+        await tx.masterRecord.update({
+          where: { id: flag.masterRecordId },
+          data:  { isFlaggedForReview: false },
+        });
       }
-    })();
+
+      return f;
+    });
 
     logAudit(req.user.id, req.user.username, req.user.full_name, 'FLAG_RESOLVE', 'review_flag',
-      id, { flagId: id, recordId: flag.master_record_id }, getIp(req), req.headers['user-agent']);
+      id, { flagId: id, recordId: flag.masterRecordId }, getIp(req), req.headers['user-agent']);
 
-    const updated = db.prepare('SELECT * FROM review_flags WHERE id = ?').get(parseInt(id));
-
-    return res.json({ success: true, message: 'Review flag resolved.', data: { flag: updated } });
+    return res.json({
+      success: true,
+      message: 'Review flag resolved.',
+      data: {
+        flag: {
+          id:               updated.id,
+          master_record_id: updated.masterRecordId,
+          marked_by:        updated.markedBy,
+          marked_by_name:   updated.markedByName,
+          remarks:          updated.remarks,
+          resolved:         updated.resolved,
+          marked_at:        updated.markedAt,
+        },
+      },
+    });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── PATCH /api/archive/log/:id/location ─────────────────────────────────────
-// Update physical location on an existing archive log entry.
-// super_admin + controller_admin: always allowed.
-// archival_user: allowed only if their can_edit_archive = 1.
-// hod_viewer: never allowed (blocked at route level).
-const updateLocation = (req, res, next) => {
+const updateLocation = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { archival_room_number, file_number, store_rack_details } = req.body;
 
-    // Archival user permission gate
+    // archival_user needs explicit permission
     if (req.user.role === 'archival_user') {
-      const userRow = db.prepare('SELECT can_edit_archive FROM users WHERE id = ?').get(req.user.id);
-      if (!userRow || !userRow.can_edit_archive) {
+      const u = await prisma.user.findUnique({
+        where:  { id: req.user.id },
+        select: { canEditArchive: true },
+      });
+      if (!u?.canEditArchive) {
         return res.status(403).json({
           success: false,
-          message: 'Edit permission not granted. Ask your Super Admin to enable archive editing for your account.'
+          message: 'Edit permission not granted. Ask your Super Admin to enable archive editing for your account.',
         });
       }
     }
 
-    const entry = db.prepare(`
-      SELECT al.*, d.name AS department_name
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      WHERE al.id = ?
-    `).get(parseInt(id));
-
+    const entry = await prisma.archiveLog.findUnique({
+      where:   { id: parseInt(id) },
+      include: LOG_INCLUDE,
+    });
     if (!entry) {
       return res.status(404).json({ success: false, message: 'Archive log entry not found.' });
     }
-
-    if (!canAccessDepartment(req.user, entry.department_id)) {
+    if (!canAccessDepartment(req.user, entry.departmentId)) {
       return res.status(403).json({ success: false, message: 'Access denied to this record.' });
     }
 
-    db.prepare(`
-      UPDATE archive_log
-      SET archival_room_number = ?, file_number = ?, store_rack_details = ?
-      WHERE id = ?
-    `).run(
-      archival_room_number?.trim() || null,
-      file_number?.trim() || null,
-      store_rack_details?.trim() || null,
-      parseInt(id)
-    );
-
-    const updated = db.prepare(`
-      SELECT al.*, d.name AS department_name
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      WHERE al.id = ?
-    `).get(parseInt(id));
+    const updated = await prisma.archiveLog.update({
+      where:   { id: parseInt(id) },
+      data: {
+        archivalRoomNumber: archival_room_number?.trim() || null,
+        fileNumber:         file_number?.trim()         || null,
+        storeRackDetails:   store_rack_details?.trim()  || null,
+      },
+      include: LOG_INCLUDE,
+    });
 
     logAudit(req.user.id, req.user.username, req.user.full_name, 'LOCATION_UPDATE', 'archive_log',
-      id, { archival_room_number, file_number, store_rack_details }, getIp(req), req.headers['user-agent']);
+      id, { archival_room_number, file_number, store_rack_details },
+      getIp(req), req.headers['user-agent']);
 
-    return res.json({ success: true, message: 'Physical location updated.', data: { entry: updated } });
+    return res.json({ success: true, message: 'Physical location updated.', data: { entry: formatArchiveLog(updated) } });
   } catch (err) {
     next(err);
   }
 };
 
 // ─── DELETE /api/archive/log/:id ─────────────────────────────────────────────
-// Super admin only. Removes archive log entry and un-archives the master record.
-const deleteArchiveEntry = (req, res, next) => {
+const deleteArchiveEntry = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const entry = db.prepare(`
-      SELECT al.*, d.name AS department_name
-      FROM archive_log al
-      LEFT JOIN departments d ON d.id = al.department_id
-      WHERE al.id = ?
-    `).get(parseInt(id));
-
+    const entry = await prisma.archiveLog.findUnique({
+      where:   { id: parseInt(id) },
+      include: LOG_INCLUDE,
+    });
     if (!entry) {
       return res.status(404).json({ success: false, message: 'Archive log entry not found.' });
     }
 
-    const deleteTx = db.transaction(() => {
-      // Remove the archive log entry
-      db.prepare('DELETE FROM archive_log WHERE id = ?').run(parseInt(id));
+    await prisma.$transaction(async (tx) => {
+      await tx.archiveLog.delete({ where: { id: parseInt(id) } });
 
-      // If master record still exists, un-archive it so it can be re-archived
-      const masterRecord = db.prepare('SELECT id FROM master_records WHERE id = ?').get(entry.master_record_id);
-      if (masterRecord) {
-        db.prepare('UPDATE master_records SET is_archived = 0 WHERE id = ?').run(entry.master_record_id);
+      // Un-archive the master record so it can be re-archived
+      const master = await tx.masterRecord.findUnique({ where: { id: entry.masterRecordId } });
+      if (master) {
+        await tx.masterRecord.update({
+          where: { id: entry.masterRecordId },
+          data:  { isArchived: false },
+        });
       }
     });
 
-    deleteTx();
-
     logAudit(req.user.id, req.user.username, req.user.full_name, 'ARCHIVE_DELETE', 'archive_log',
       id, {
-        archiveLogId: id,
-        masterRecordId: entry.master_record_id,
-        voucherNumber: entry.voucher_number,
-        departmentId: entry.department_id
+        archiveLogId:  id,
+        masterRecordId: entry.masterRecordId,
+        voucherNumber: entry.voucherNumber,
+        departmentId:  entry.departmentId,
       }, getIp(req), req.headers['user-agent']);
 
     return res.json({ success: true, message: 'Archived record deleted successfully.' });
@@ -524,12 +451,7 @@ const deleteArchiveEntry = (req, res, next) => {
 };
 
 module.exports = {
-  submitArchive,
-  getArchiveLog,
-  getArchiveLogEntry,
-  flagForReview,
-  getReviewFlags,
-  resolveReviewFlag,
-  updateLocation,
-  deleteArchiveEntry
+  submitArchive, getArchiveLog, getArchiveLogEntry,
+  flagForReview, getReviewFlags, resolveReviewFlag,
+  updateLocation, deleteArchiveEntry,
 };
