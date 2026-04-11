@@ -46,3 +46,6 @@ frontend/.vite/
 
 # Coverage
 coverage/
+
+# code-review-graph (local AST dependency graph — not committed)
+.code-review-graph/
